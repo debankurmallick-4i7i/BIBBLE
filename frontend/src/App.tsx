@@ -175,22 +175,31 @@ function clearInnocentTimer() {
 function togglePasswordVisibility() {
   const revealing = !showPassword
 
+
   setShowPassword(revealing)
   clearInnocentTimer()
 
+
   if (revealing) {
-    // Oh no, she got caught!
-    setMuseMood('caught')
+    // She takes a tiny peek when the password is revealed.
+    setMuseMood('sneaking')
 
     innocentTimer.current = window.setTimeout(() => {
       setMuseMood('innocent')
       innocentTimer.current = null
     }, 1300)
   } else {
-    // Password hidden again. Back to sneaking.
-    setMuseMood('sneaking')
+    // Caught pretending not to have watched.
+    setMuseMood('caught')
+
+
+    innocentTimer.current = window.setTimeout(() => {
+      setMuseMood('password')
+      innocentTimer.current = null
+    }, 1200)
   }
 }
+
 
 // Clean up the timer if the component unmounts.
 useEffect(() => {
@@ -682,10 +691,9 @@ function changeMode(
                   id="profile-display-name"
                   type="text"
                   value={profileName}
-                  onChange={(event) => {
-                  setPassword(event.target.value)
-                  setMuseMood(showPassword ? 'innocent' : 'sneaking')
-                   }}
+                  onChange={(event) =>
+                    setProfileName(event.target.value)
+                  }
                   maxLength={80}
                   required
                   style={{
@@ -977,12 +985,13 @@ function changeMode(
                     type={showPassword ? 'text' : 'password'}
                     placeholder="Enter your password"
                     value={password}
-                    onChange={(event) =>
+                    onChange={(event) => {
                       setPassword(event.target.value)
-                    }
+                      setMuseMood(showPassword ? 'innocent' : 'password')
+                    }}
                     onFocus={() => {
-                     setMuseMood(showPassword ? 'innocent' : 'sneaking')
-                      }}
+                      setMuseMood(showPassword ? 'innocent' : 'password')
+                    }}
                     autoComplete={
                       isRegister
                         ? 'new-password'
