@@ -1,4 +1,3 @@
-
 import './BibbleMuse.css'
 
 export type MuseMood =
@@ -22,15 +21,15 @@ type BibbleMuseProps = {
   variant?: 'auth' | 'workspace'
 }
 
-function BibbleMuse({
-  mood = 'idle',
-  variant = 'auth',
-}: BibbleMuseProps) {
+
+function BibbleMuse({ mood = 'idle', variant = 'auth' }: BibbleMuseProps) {
   const isWorkspace = variant === 'workspace'
+
+
 
   const captions: Record<MuseMood, string> = {
     idle: 'little thoughts become big stories',
-    email: 'oh! a new friend',
+    email: 'new friend!!! ♡',
     password: 'your secrets are safe with me',
     error: 'oops... let’s try again',
     success: 'a new adventure awaits!',
@@ -38,12 +37,13 @@ function BibbleMuse({
     curious: 'oh? tell me more',
     thinking: 'give me a little moment...',
     mischievous: 'hehe... I have an idea',
-    caught: 'who, me? innocent!',
-    innocent: 'just a little thought...',
+    caught: 'who, me? I watched nothing!',
+    innocent: 'I am watching nothing... just admiring the typing',
     confused: 'wait... what happened?',
-    sneaking: 'just a tiny peek...',
-    suspicious: 'hmm... something feels fishy',
+    sneaking: 'just a little peek... 👀',
+    suspicious: 'hmm... whose account is this? 🤨',
   }
+
 
   return (
     <div
@@ -72,6 +72,7 @@ function BibbleMuse({
         </>
       )}
 
+
       <div className="muse-desk">
         {!isWorkspace && (
           <div className="muse-paper">
@@ -85,6 +86,8 @@ function BibbleMuse({
           </div>
         )}
 
+
+        {/* Exactly ONE mascot character. */}
         <div className="muse-character">
           <div className="muse-shadow" />
 
@@ -102,15 +105,16 @@ function BibbleMuse({
             </div>
 
             <div className="muse-mouth" />
-
             <div className="muse-arm arm-left" />
             <div className="muse-arm arm-right" />
           </div>
+
 
           <div className="muse-feet">
             <span />
             <span />
           </div>
+
 
           {!isWorkspace && (
             <div className="muse-pencil">
@@ -120,22 +124,10 @@ function BibbleMuse({
               <div className="pencil-eraser" />
             </div>
           )}
-        </div>
 
-        {!isWorkspace && (
-          <>
-            <div className="muse-book">
-              <div className="book-cover">
-                <span className="book-flower">✿</span>
-                <span className="book-title">
-                  little
-                  <br />
-                  ideas
-                </span>
-              </div>
-              <div className="book-pages" />
-            </div>
 
+          {/* Cup is attached to the character so it moves with her. */}
+          {!isWorkspace && (
             <div className="muse-teacup">
               <div className="cup-top" />
               <div className="cup-body">
@@ -143,9 +135,25 @@ function BibbleMuse({
               </div>
               <div className="cup-handle" />
             </div>
-          </>
+          )}
+        </div>
+
+
+        {!isWorkspace && (
+          <div className="muse-book">
+            <div className="book-cover">
+              <span className="book-flower">✿</span>
+              <span className="book-title">
+                little
+                <br />
+                ideas
+              </span>
+            </div>
+            <div className="book-pages" />
+          </div>
         )}
       </div>
+
 
       {!isWorkspace && (
         <div className="muse-caption">
@@ -156,5 +164,6 @@ function BibbleMuse({
     </div>
   )
 }
+
 
 export default BibbleMuse
