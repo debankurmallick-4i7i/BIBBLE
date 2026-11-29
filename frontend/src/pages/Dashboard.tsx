@@ -7,7 +7,7 @@ import {
   Folder,
   Sparkles,
   Layers,
-  Compass,
+  //Compass,
   Settings,
   CircleHelp,
   Search,
