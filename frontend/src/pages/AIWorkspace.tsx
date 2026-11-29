@@ -41,6 +41,8 @@ import {
   getDocuments,
   createDocument,
   updateDocument,
+  renameConversation,
+  deleteConversation,
 } from "../services/api";
 
 import "./AIWorkspace.css";
@@ -139,6 +141,10 @@ export default function AIWorkspace({
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversation, setActiveConversation] =
     useState<Conversation | null>(null);
+  const [conversationMenuId, setConversationMenuId] = useState<string | null>(null);
+  const [renamingConversationId, setRenamingConversationId] = useState<string | null>(null);
+  const [conversationRenameTitle, setConversationRenameTitle] = useState("");
+  const [isManagingConversation, setIsManagingConversation] = useState(false);
 
   const [messages, setMessages] = useState<SavedChatMessage[]>([]);
 
@@ -291,6 +297,85 @@ const [generationStatus, setGenerationStatus] = useState<
     setPrompt("");
     setError("");
     setMobileMenuOpen(false);
+  };
+
+  // Rename a conversation and update the sidebar after the API succeeds.
+  const handleRenameConversation = async (conversationId: string) => {
+    const trimmedTitle = conversationRenameTitle.trim();
+    if (!trimmedTitle || isManagingConversation) return;
+
+    setIsManagingConversation(true);
+    setError("");
+
+    try {
+      const updatedConversation = await renameConversation(
+        conversationId,
+        trimmedTitle
+      );
+
+      setConversations((current) =>
+        current.map((item) =>
+          item.id === conversationId ? updatedConversation : item
+        )
+      );
+
+      setActiveConversation((current) =>
+        current?.id === conversationId ? updatedConversation : current
+      );
+
+      setRenamingConversationId(null);
+      setConversationRenameTitle("");
+      setConversationMenuId(null);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to rename this conversation."
+      );
+    } finally {
+      setIsManagingConversation(false);
+    }
+  };
+
+  // Delete a conversation only after confirmation.
+  const handleDeleteConversation = async (conversation: Conversation) => {
+    if (isManagingConversation) return;
+
+    const confirmed = window.confirm(
+      `Delete "${conversation.title}"? This conversation and its messages will be permanently deleted.`
+    );
+    if (!confirmed) {
+      setConversationMenuId(null);
+      return;
+    }
+
+    setIsManagingConversation(true);
+    setError("");
+
+    try {
+      await deleteConversation(conversation.id);
+
+      setConversations((current) =>
+        current.filter((item) => item.id !== conversation.id)
+      );
+
+      if (activeConversation?.id === conversation.id) {
+        setActiveConversation(null);
+        setMessages([]);
+        setPrompt("");
+        setStreamingText("");
+        setGenerationStatus(null);
+        setMode("chat");
+      }
+
+      setConversationMenuId(null);
+      setRenamingConversationId(null);
+      setConversationRenameTitle("");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Unable to delete this conversation."
+      );
+    } finally {
+      setIsManagingConversation(false);
+    }
   };
 
   // Save a chat message.
@@ -666,20 +751,205 @@ const handleSend = async () => {
             </div>
           ) : (
             conversations.map((conversation) => (
-              <button
-                className={`workspace-no-chats ${
-                  activeConversation?.id === conversation.id && mode === "chat"
-                    ? "workspace-nav-active"
-                    : ""
-                }`}
+              <div
                 key={conversation.id}
-                onClick={() => handleOpenConversation(conversation)}
-                title={conversation.title}
-                disabled={isSending}
+                style={{
+                  position: "relative",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 3,
+                  width: "100%",
+                }}
               >
-                <MessageCircle size={17} />
-                <span>{conversation.title}</span>
-              </button>
+                {renamingConversationId === conversation.id ? (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void handleRenameConversation(conversation.id);
+                    }}
+                    style={{
+                      display: "flex",
+                      flex: 1,
+                      minWidth: 0,
+                      gap: 5,
+                      alignItems: "center",
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      value={conversationRenameTitle}
+                      onChange={(event) => setConversationRenameTitle(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          setRenamingConversationId(null);
+                          setConversationRenameTitle("");
+                          setConversationMenuId(null);
+                        }
+                      }}
+                      aria-label="Conversation title"
+                      maxLength={120}
+                      style={{
+                        width: "100%",
+                        minWidth: 0,
+                        padding: "7px 8px",
+                        border: "1px solid #D8A8BC",
+                        borderRadius: 8,
+                        background: "#FFFCFA",
+                        color: "#40333E",
+                        font: "inherit",
+                        outline: "none",
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      aria-label="Save conversation title"
+                      disabled={!conversationRenameTitle.trim() || isManagingConversation}
+                      style={{
+                        border: 0,
+                        borderRadius: 7,
+                        padding: "7px 8px",
+                        background: "#99415F",
+                        color: "#fff",
+                        cursor: "pointer",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Save size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Cancel rename"
+                      onClick={() => {
+                        setRenamingConversationId(null);
+                        setConversationRenameTitle("");
+                        setConversationMenuId(null);
+                      }}
+                      style={{
+                        border: 0,
+                        background: "transparent",
+                        color: "#847781",
+                        padding: 5,
+                        cursor: "pointer",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <X size={15} />
+                    </button>
+                  </form>
+                ) : (
+                  <>
+                    <button
+                      className={`workspace-no-chats ${
+                        activeConversation?.id === conversation.id && mode === "chat"
+                          ? "workspace-nav-active"
+                          : ""
+                      }`}
+                      onClick={() => {
+                        setConversationMenuId(null);
+                        handleOpenConversation(conversation);
+                      }}
+                      title={conversation.title}
+                      disabled={isSending}
+                      style={{ flex: 1, minWidth: 0 }}
+                    >
+                      <MessageCircle size={17} />
+                      <span>{conversation.title}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      aria-label={`Options for ${conversation.title}`}
+                      title="Conversation options"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setConversationMenuId((current) =>
+                          current === conversation.id ? null : conversation.id
+                        );
+                      }}
+                      disabled={isManagingConversation}
+                      style={{
+                        border: "none",
+                        background:
+                          conversationMenuId === conversation.id
+                            ? "#F3E6ED"
+                            : "transparent",
+                        color: "#8A7482",
+                        borderRadius: 7,
+                        padding: "7px 5px",
+                        cursor: "pointer",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <MoreHorizontal size={17} />
+                    </button>
+
+                    {conversationMenuId === conversation.id && (
+                      <div
+                        role="menu"
+                        style={{
+                          position: "absolute",
+                          right: 3,
+                          top: "calc(100% - 2px)",
+                          zIndex: 30,
+                          minWidth: 145,
+                          padding: 5,
+                          background: "#FFFCFA",
+                          border: "1px solid #EEDBD3",
+                          borderRadius: 10,
+                          boxShadow: "0 8px 24px rgba(64, 51, 62, 0.14)",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setConversationRenameTitle(conversation.title);
+                            setRenamingConversationId(conversation.id);
+                            setConversationMenuId(null);
+                          }}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 9,
+                            width: "100%",
+                            border: 0,
+                            background: "transparent",
+                            color: "#40333E",
+                            padding: "9px 10px",
+                            borderRadius: 7,
+                            cursor: "pointer",
+                            textAlign: "left",
+                          }}
+                        >
+                          <PenLine size={15} />
+                          Rename
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => void handleDeleteConversation(conversation)}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 9,
+                            width: "100%",
+                            border: 0,
+                            background: "transparent",
+                            color: "#B33C50",
+                            padding: "9px 10px",
+                            borderRadius: 7,
+                            cursor: "pointer",
+                            textAlign: "left",
+                          }}
+                        >
+                          <X size={15} />
+                          Delete
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             ))
           )}
         </div>
