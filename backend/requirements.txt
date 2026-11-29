@@ -7,3 +7,4 @@ python-multipart
 python-docx
 pypdf
 supabase
+google-genai==3.3.0
