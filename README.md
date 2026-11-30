@@ -1,5 +1,3 @@
-# BIBBLE — AI Creative Companion
-
 <p align="center"><img src="docs/images/banner.svg" alt="BIBBLE - AI creative companion" width="100%"></p>
 
 <p align="center">
