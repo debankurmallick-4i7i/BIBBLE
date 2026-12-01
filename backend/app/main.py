@@ -16,6 +16,11 @@ from pydantic import BaseModel, EmailStr, Field
 from supabase import create_client, Client
 
 from app.ai_service import stream_gemini_response
+from app.rate_limit import (
+    RateLimitExceeded,
+    RateLimiterCapacityExceeded,
+    UserGenerationRateLimiter,
+)
 
 
 # ==========================================
@@ -27,6 +32,13 @@ load_dotenv()
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "").rstrip("/")
+GENERATION_PER_MINUTE_LIMIT = int(
+    os.getenv("AI_GENERATION_PER_MINUTE_LIMIT", "5")
+)
+GENERATION_PER_DAY_LIMIT = int(
+    os.getenv("AI_GENERATION_PER_DAY_LIMIT", "50")
+)
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise RuntimeError(
@@ -45,6 +57,11 @@ supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 admin_supabase: Client = create_client(
     SUPABASE_URL,
     SUPABASE_SERVICE_ROLE_KEY
+)
+
+generation_rate_limiter = UserGenerationRateLimiter(
+    per_minute=GENERATION_PER_MINUTE_LIMIT,
+    per_day=GENERATION_PER_DAY_LIMIT,
 )
 
 
@@ -149,6 +166,20 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+
+
+class RefreshSessionRequest(BaseModel):
+    refresh_token: str = Field(min_length=1, max_length=4096)
+
+
+class PasswordResetRequest(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetCompleteRequest(BaseModel):
+    access_token: str = Field(min_length=1, max_length=4096)
+    refresh_token: str = Field(min_length=1, max_length=4096)
+    password: str = Field(min_length=8, max_length=128)
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -346,6 +377,112 @@ def login_user(user: LoginRequest):
             status_code=401,
             detail="Invalid email or password."
         )
+
+
+@app.post("/api/auth/refresh")
+def refresh_auth_session(request: RefreshSessionRequest):
+    try:
+        response = supabase.auth.refresh_session(request.refresh_token)
+        if not response.session:
+            raise HTTPException(
+                status_code=401,
+                detail="Session refresh failed. Please log in again."
+            )
+
+        return {
+            "status": "success",
+            "message": "Session refreshed.",
+            "access_token": response.session.access_token,
+            "refresh_token": response.session.refresh_token,
+            "user_id": response.user.id if response.user else None,
+            "display_name": (
+                get_display_name(response.user)
+                if response.user else None
+            ),
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        status_code = getattr(
+            error,
+            "status_code",
+            getattr(error, "status", None),
+        )
+        if status_code in {400, 401}:
+            raise HTTPException(
+                status_code=401,
+                detail="Session refresh failed. Please log in again."
+            ) from error
+
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to refresh your session right now."
+        ) from error
+
+
+@app.post("/api/auth/password-reset/request")
+def request_password_reset(request: PasswordResetRequest):
+    if not FRONTEND_ORIGIN:
+        raise HTTPException(
+            status_code=503,
+            detail="Password recovery is not configured on this server."
+        )
+
+    try:
+        supabase.auth.reset_password_for_email(
+            str(request.email),
+            options={
+                "redirect_to": f"{FRONTEND_ORIGIN}/?password-reset=1"
+            },
+        )
+    except Exception as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to send a password reset email right now."
+        ) from error
+
+    return {
+        "status": "success",
+        "message": (
+            "If an account exists for that email, a password reset link "
+            "will be sent."
+        ),
+    }
+
+
+@app.post("/api/auth/password-reset/complete")
+def complete_password_reset(request: PasswordResetCompleteRequest):
+    try:
+        recovery_client = create_client(SUPABASE_URL, SUPABASE_KEY)
+        recovery_client.auth.set_session(
+            request.access_token,
+            request.refresh_token,
+        )
+        response = recovery_client.auth.update_user({
+            "password": request.password
+        })
+
+        if not response.user:
+            raise HTTPException(
+                status_code=401,
+                detail="The password reset link is invalid or expired."
+            )
+
+        return {
+            "status": "success",
+            "message": "Your password has been updated.",
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=401,
+            detail="The password reset link is invalid or expired."
+        ) from error
 
 
 # ==========================================
@@ -1120,6 +1257,26 @@ def generate_conversation_response(
             user_id
         )
 
+        try:
+            generation_rate_limiter.consume(user_id)
+        except RateLimitExceeded as error:
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    f"AI generation limit reached for this {error.period}. "
+                    "Please try again later."
+                ),
+                headers={"Retry-After": str(error.retry_after)},
+            ) from error
+        except RateLimiterCapacityExceeded as error:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "The generation limiter is temporarily at capacity. "
+                    "Please try again shortly."
+                ),
+            ) from error
+
         # Retrieve recent conversation history.
         history_response = (
             user_supabase.table("messages")
@@ -1172,11 +1329,20 @@ Respond naturally and helpfully.
 
     def generate_stream():
         generated_text = ""
+        generation_metadata = {
+            "provider": "unknown",
+            "model": "unknown",
+        }
 
         try:
             for chunk in stream_gemini_response(
                 full_prompt,
-                action=request.action
+                action=request.action,
+                classification_prompt=request.prompt,
+                on_model_used=lambda provider, model: generation_metadata.update({
+                    "provider": provider,
+                    "model": model,
+                }),
             ):
                 generated_text += chunk
 
@@ -1199,7 +1365,7 @@ Respond naturally and helpfully.
                     "content": generated_text,
                     "metadata": {
                         "action": request.action,
-                        "provider": "google-gemini"
+                        **generation_metadata,
                     }
                 })
                 .execute()

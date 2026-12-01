@@ -1,8 +1,10 @@
 
 import os
+import re
 import sys
 import json
 import httpx
+from typing import Callable
 
 from dotenv import load_dotenv
 from google import genai
@@ -69,6 +71,16 @@ def log(message: str):
 # TASK CLASSIFICATION
 # --------------------------------------------------
 
+def _contains_keyword(prompt: str, keyword: str) -> bool:
+    parts = re.split(r"\s+", keyword.strip())
+    phrase = r"\s+".join(re.escape(part) for part in parts)
+    return re.search(
+        rf"(?<!\w){phrase}(?!\w)",
+        prompt,
+        flags=re.IGNORECASE,
+    ) is not None
+
+
 def choose_models(action: str, prompt: str) -> list[str]:
     """
     Select the best model order based on the creative task.
@@ -93,6 +105,9 @@ def choose_models(action: str, prompt: str) -> list[str]:
         "short_summary",
         "correction",
         "rewrite_short",
+        "refine",
+        "rewrite",
+        "translate",
     }
 
     if action_text in lightweight_actions:
@@ -105,10 +120,14 @@ def choose_models(action: str, prompt: str) -> list[str]:
     # Poetry and emotionally expressive writing
     poetry_keywords = [
         "poem",
+        "poems",
         "poetry",
         "verse",
+        "verses",
         "stanza",
+        "stanzas",
         "metaphor",
+        "metaphors",
         "one-sided love",
         "emotional prose",
         "songwriting",
@@ -123,7 +142,9 @@ def choose_models(action: str, prompt: str) -> list[str]:
     # Complex stories, fiction and narrative development
     story_keywords = [
         "story",
+        "stories",
         "short story",
+        "short stories",
         "write a story",
         "storytelling",
         "fiction",
@@ -155,7 +176,7 @@ def choose_models(action: str, prompt: str) -> list[str]:
     ]
 
     # Poetry takes priority when explicitly requested.
-    if any(word in prompt_text for word in poetry_keywords):
+    if any(_contains_keyword(prompt_text, word) for word in poetry_keywords):
         return [
             MODEL_ERNIE,
             MODEL_NEMOTRON,
@@ -163,7 +184,7 @@ def choose_models(action: str, prompt: str) -> list[str]:
         ]
 
     # Complex narrative tasks go to Nemotron first.
-    if any(word in prompt_text for word in story_keywords):
+    if any(_contains_keyword(prompt_text, word) for word in story_keywords):
         return [
             MODEL_NEMOTRON,
             MODEL_ERNIE,
@@ -340,6 +361,8 @@ def _stream_gemini_model(
 def stream_gemini_response(
     prompt: str,
     action: str = "chat",
+    classification_prompt: str | None = None,
+    on_model_used: Callable[[str, str], None] | None = None,
 ):
     """
     Main BIBBLE generation entry point.
@@ -348,7 +371,10 @@ def stream_gemini_response(
     does not need to be changed.
     """
 
-    models_to_try = choose_models(action, prompt)
+    models_to_try = choose_models(
+        action,
+        classification_prompt if classification_prompt is not None else prompt,
+    )
 
     log(
         "Selected routing order: "
@@ -380,6 +406,14 @@ def stream_gemini_response(
             for chunk in generator:
                 sent_text = True
                 yield chunk
+
+            if on_model_used:
+                provider = (
+                    "openrouter"
+                    if model_name in {MODEL_ERNIE, MODEL_NEMOTRON}
+                    else "google-gemini"
+                )
+                on_model_used(provider, model_name)
 
             return
 

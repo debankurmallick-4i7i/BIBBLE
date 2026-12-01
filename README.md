@@ -108,11 +108,16 @@ Open `http://localhost:5173`.
 | `backend/.env` | `SUPABASE_URL`, `SUPABASE_KEY` | Database and authentication |
 | `backend/.env` | `SUPABASE_SERVICE_ROLE_KEY` | Privileged server-side access |
 | `backend/.env` | `GEMINI_API_KEY`, `OPENROUTER_API_KEY` | AI providers |
-| `backend/.env` | `APP_ENV`, `FRONTEND_ORIGIN` | Application settings |
+| `backend/.env` | `APP_ENV`, `FRONTEND_ORIGIN` | Application settings and password-reset redirect origin |
+| `backend/.env` | `AI_GENERATION_PER_MINUTE_LIMIT`, `AI_GENERATION_PER_DAY_LIMIT` | Per-user AI generation limits (defaults: 5/minute, 50/day) |
 | `frontend/.env.local` | `VITE_API_BASE_URL` | Backend address |
 
 > [!WARNING]
 > Never commit real `.env` files. Anything prefixed `VITE_` is visible in the browser, so never put keys there. Rotate any key that gets exposed.
+
+The generation limiter is in-memory and uses fixed UTC minute/day windows. Limits reset when the backend restarts and are not shared across multiple backend instances. It is a basic per-process guard, not a distributed rate limiter.
+
+For password recovery, set `FRONTEND_ORIGIN` on the backend to the deployed frontend origin and add `<FRONTEND_ORIGIN>/?password-reset=1` to Supabase Auth's allowed redirect URLs. The example uses `http://localhost:5173` for local development; production must use the deployed HTTPS origin.
 
 Allowed frontend origins are listed in the CORS settings in `backend/app/main.py`; add yours when deploying elsewhere.
 
@@ -121,7 +126,8 @@ Allowed frontend origins are listed in the CORS settings in `backend/app/main.py
 | Route | Purpose |
 |---|---|
 | `GET /api/health` | Health check |
-| `POST /api/auth/register`, `/api/auth/login` | Accounts |
+| `POST /api/auth/register`, `/api/auth/login`, `/api/auth/refresh` | Accounts and session refresh |
+| `POST /api/auth/password-reset/request`, `/api/auth/password-reset/complete` | Password recovery |
 | `GET` `PATCH /api/auth/me` | Profile |
 | `/api/projects` | Project create, read, update, delete |
 | `/api/conversations` | Conversations and messages |
