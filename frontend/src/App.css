@@ -328,7 +328,9 @@ form {
 
 .form-extra {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .remember-note {
@@ -375,24 +377,31 @@ form {
   line-height: 1.6;
 }
 
-/* DIVIDER AND FOOTER */
-
-.form-divider {
-  display: flex;
+.forgot-password-button {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  margin: 26px 0 20px;
-  color: #B1A5AC;
-  font-size: 10px;
+  margin-top: 12px;
+  padding: 0;
+  border: 0;
+  color: var(--color-primary);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
-.form-divider::before,
-.form-divider::after {
-  content: '';
-  height: 1px;
-  flex: 1;
-  background: var(--color-border);
+.forgot-password-button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
+
+.forgot-password-button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+}
+
+/* DIVIDER AND FOOTER */
 
 .switch-mode {
   text-align: center;

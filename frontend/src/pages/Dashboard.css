@@ -1238,3 +1238,9 @@
 .empty-project-button:hover {
   background: #a83d5d;
 }
+
+@keyframes bibble-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -105,7 +105,33 @@ export default function MyProjects({
   }
 
   useEffect(() => {
-    void loadProjects();
+    let cancelled = false;
+
+    getProjects()
+      .then((data) => {
+        if (!cancelled) {
+          setProjects(data);
+          setError("");
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Could not load your projects."
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   async function handleCreateProject(

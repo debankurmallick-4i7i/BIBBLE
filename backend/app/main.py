@@ -438,6 +438,38 @@ def request_password_reset(request: PasswordResetRequest):
             },
         )
     except Exception as error:
+        import re
+
+        message = getattr(error, "message", None)
+        if not isinstance(message, str):
+            message = str(error)
+        message = re.sub(
+            r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}",
+            "[email redacted]",
+            message,
+            flags=re.IGNORECASE,
+        )
+        message = re.sub(r"https?://\S+", "[URL redacted]", message)
+        message = re.sub(
+            r"(?i)\b(?:access[_ -]?token|refresh[_ -]?token|api[_ -]?key|password|secret|authorization)\b\s*[:=]\s*[^,\s;\"']+",
+            "[credential redacted]",
+            message,
+        )
+        message = re.sub(
+            r"\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b",
+            "[token redacted]",
+            message,
+        )
+        message = re.sub(
+            r"(?<![A-Za-z0-9])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9])",
+            "[token redacted]",
+            message,
+        )
+        message = " ".join(message.split())[:500]
+        print(
+            f"Password reset request failed ({type(error).__name__}): "
+            f"{message or 'No safe error message available.'}"
+        )
         raise HTTPException(
             status_code=502,
             detail="Unable to send a password reset email right now."

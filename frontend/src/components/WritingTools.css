@@ -1,0 +1,7 @@
+.formatted-text p { margin: 0 0 4px; }
+.formatted-text .bullet { display: list-item; margin-left: 18px; }
+.tool-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tool-row button { border: 1px solid #eedbd3; background: #fff; color: #40333e; border-radius: 999px; padding: 5px 11px; font-size: 12px; cursor: pointer; }
+.tool-row button:hover:not(:disabled) { background: #f9e7e8; }
+.tool-row button:disabled { opacity: .5; cursor: default; }
+.selection-preview { border: 1px solid #eedbd3; border-radius: 12px; padding: 12px; margin: 8px 0; max-height: 240px; overflow: auto; color: #40333e; background: #fffaf8; font-size: 14px; white-space: pre-wrap; }

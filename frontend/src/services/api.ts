@@ -1,5 +1,107 @@
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+const ACCESS_TOKEN_KEY = "bibble_access_token";
+const REFRESH_TOKEN_KEY = "bibble_refresh_token";
+
+let refreshRequest: Promise<string | null> | null = null;
+
+function expireLocalSession() {
+  localStorage.removeItem(ACCESS_TOKEN_KEY);
+  localStorage.removeItem(REFRESH_TOKEN_KEY);
+  sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+  sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+  window.dispatchEvent(new Event("bibble:session-expired"));
+}
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (refreshRequest) return refreshRequest;
+
+  const refreshToken =
+    localStorage.getItem(REFRESH_TOKEN_KEY) ||
+    sessionStorage.getItem(REFRESH_TOKEN_KEY);
+
+  if (!refreshToken) {
+    expireLocalSession();
+    return null;
+  }
+
+  refreshRequest = (async () => {
+    const response = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+
+    if (response.status === 400 || response.status === 401) {
+      expireLocalSession();
+      return null;
+    }
+
+    if (!response.ok) {
+      throw new Error("Unable to refresh your session right now.");
+    }
+
+    const result = (await response.json()) as AuthResponse;
+    if (!result.access_token || !result.refresh_token) {
+      expireLocalSession();
+      return null;
+    }
+
+    localStorage.setItem(ACCESS_TOKEN_KEY, result.access_token);
+    localStorage.setItem(REFRESH_TOKEN_KEY, result.refresh_token);
+    sessionStorage.removeItem(ACCESS_TOKEN_KEY);
+    sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+    return result.access_token;
+  })().finally(() => {
+    refreshRequest = null;
+  });
+
+  return refreshRequest;
+}
+
+async function authenticatedFetch(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<Response> {
+  const token =
+    localStorage.getItem(ACCESS_TOKEN_KEY) ||
+    sessionStorage.getItem(ACCESS_TOKEN_KEY);
+  const send = (accessToken: string | null) => {
+    const headers = new Headers(options.headers);
+    if (!headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    if (accessToken) {
+      headers.set("Authorization", `Bearer ${accessToken}`);
+    }
+    return fetch(`${API_BASE_URL}${endpoint}`, {
+      ...options,
+      headers,
+    });
+  };
+
+  const response = await send(token);
+  const refreshableEndpoints = new Set([
+    "/api/auth/login",
+    "/api/auth/register",
+    "/api/auth/refresh",
+    "/api/auth/password-reset/request",
+    "/api/auth/password-reset/complete",
+  ]);
+  if (!token || response.status !== 401 || refreshableEndpoints.has(endpoint)) {
+    return response;
+  }
+
+  const latestToken =
+    localStorage.getItem(ACCESS_TOKEN_KEY) ||
+    sessionStorage.getItem(ACCESS_TOKEN_KEY);
+  const refreshedToken =
+    latestToken && latestToken !== token
+      ? latestToken
+      : await refreshAccessToken();
+
+  return refreshedToken ? send(refreshedToken) : response;
+}
 
 // ==============================
 // COMMON RESPONSE TYPES
@@ -186,8 +288,12 @@ interface SingleDocumentResponse {
 // ERROR HANDLING
 // ==============================
 
-function getErrorMessage(data: any): string {
-  const detail = data?.detail;
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function getErrorMessage(data: unknown): string {
+  const detail = isJsonObject(data) ? data.detail : undefined;
 
   if (typeof detail === "string") {
     return detail;
@@ -197,19 +303,24 @@ function getErrorMessage(data: any): string {
     return detail
       .map((item) => {
         if (typeof item === "string") return item;
+        if (!isJsonObject(item)) return JSON.stringify(item) ?? "Invalid value";
 
         const location = Array.isArray(item.loc)
-          ? item.loc.join(" → ")
+          ? item.loc.map(String).join(" → ")
           : "";
 
         return location
-          ? `${location}: ${item.msg || "Invalid value"}`
-          : item.msg || JSON.stringify(item);
+          ? `${location}: ${
+              typeof item.msg === "string" ? item.msg : "Invalid value"
+            }`
+          : typeof item.msg === "string"
+            ? item.msg
+            : JSON.stringify(item) ?? "Invalid value";
       })
       .join("; ");
   }
 
-  if (typeof data?.message === "string") {
+  if (isJsonObject(data) && typeof data.message === "string") {
     return data.message;
   }
 
@@ -224,19 +335,10 @@ async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const token = localStorage.getItem("bibble_access_token");
-
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
-    },
-  });
+  const response = await authenticatedFetch(endpoint, options);
 
   const responseText = await response.text();
-  let data: any = {};
+  let data: unknown = {};
 
   if (responseText) {
     try {
@@ -279,6 +381,30 @@ export async function loginUser(
   return apiRequest<AuthResponse>("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ email, password }),
+  });
+}
+
+export async function requestPasswordReset(
+  email: string
+): Promise<ApiResponse> {
+  return apiRequest<ApiResponse>("/api/auth/password-reset/request", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function completePasswordReset(
+  accessToken: string,
+  refreshToken: string,
+  password: string
+): Promise<ApiResponse> {
+  return apiRequest<ApiResponse>("/api/auth/password-reset/complete", {
+    method: "POST",
+    body: JSON.stringify({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+      password,
+    }),
   });
 }
 
@@ -474,25 +600,21 @@ export async function generateAIResponse(
   conversationId: string,
   prompt: string,
   action: string = "chat",
-  onDelta: (text: string) => void
+  onDelta: (text: string) => void,
+  signal?: AbortSignal
 ): Promise<ChatMessage> {
-  const token = localStorage.getItem("bibble_access_token");
-
-  const response = await fetch(
-    `${API_BASE_URL}/api/conversations/${conversationId}/generate`,
+  const response = await authenticatedFetch(
+    `/api/conversations/${conversationId}/generate`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
       body: JSON.stringify({ prompt, action }),
+      signal,
     }
   );
 
   if (!response.ok) {
     const errorText = await response.text();
-    let errorData: any = {};
+    let errorData: unknown;
 
     try {
       errorData = JSON.parse(errorText);

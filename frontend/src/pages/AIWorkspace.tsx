@@ -1,5 +1,6 @@
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
 import {
   ArrowLeft,
   ArrowUp,
@@ -45,6 +46,8 @@ import {
   deleteConversation,
 } from "../services/api";
 
+import "../components/WritingTools.css";
+import { SELECTION_TOOLS, STARTERS } from "../components/writingPrompts";
 import "./AIWorkspace.css";
 
 interface AIWorkspaceProps {
@@ -61,6 +64,26 @@ interface AIWorkspaceProps {
 type WorkspaceMode = "chat" | "writing";
 
 type SaveStatus = "saved" | "saving" | "error" | "unsaved";
+
+interface DocumentDraft {
+  id: string;
+  title: string;
+  content: string;
+  version: number;
+}
+
+function sameDocumentText(
+  first: DocumentDraft | null,
+  second: DocumentDraft | null
+) {
+  return Boolean(
+    first &&
+    second &&
+    first.id === second.id &&
+    first.title === second.title &&
+    first.content === second.content
+  );
+}
 
 const tools = [
   {
@@ -97,6 +120,13 @@ const documentTypes: {
   { label: "Other", value: "other" },
 ];
 
+const toolActions: Record<string, string> = {
+  "Refine writing": "refine",
+  Rewrite: "rewrite",
+  Translate: "translate",
+  "Explain metaphors": "explain_metaphors",
+};
+
 function getDocumentType(projectType?: string): DocumentType {
   const value = (projectType || "").toLowerCase();
 
@@ -132,6 +162,7 @@ export default function AIWorkspace({
   userEmail = "",
 }: AIWorkspaceProps) {
   const [prompt, setPrompt] = useState(initialPrompt);
+  const [requestedAction, setRequestedAction] = useState("chat");
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showTools, setShowTools] = useState(false);
@@ -164,6 +195,7 @@ const [generationStatus, setGenerationStatus] = useState<
 
   const [documentTitle, setDocumentTitle] = useState("");
   const [documentContent, setDocumentContent] = useState("");
+  const [isSwitchingDocument, setIsSwitchingDocument] = useState(false);
 
   const [isLoadingDocuments, setIsLoadingDocuments] = useState(true);
   const [isCreatingDocument, setIsCreatingDocument] = useState(false);
@@ -171,16 +203,52 @@ const [generationStatus, setGenerationStatus] = useState<
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("saved");
   const [error, setError] = useState("");
 
-  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const abortRef = useRef<AbortController | null>(null);
+  const [selection, setSelection] = useState({ start: 0, end: 0 });
+  const [preview, setPreview] = useState<{
+    documentId: string;
+    start: number;
+    end: number;
+    original: string;
+    result: string;
+    done: boolean;
+  } | null>(null);
+
+  // Stop any running reply when leaving the workspace.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const savePromiseRef = useRef<Promise<boolean> | null>(null);
   const editVersionRef = useRef(0);
   const activeDocumentIdRef = useRef<string | null>(null);
+  const draftRef = useRef<DocumentDraft | null>(null);
+  const savedDraftRef = useRef<DocumentDraft | null>(null);
+  const mountedRef = useRef(false);
+  const navigationLockRef = useRef(false);
+  const autoSendStartedRef = useRef(false);
+  const documentEditorRef = useRef<HTMLTextAreaElement | null>(null);
 
   const isProjectWorkspace = Boolean(project);
 
-  // Keep the active document identity available to asynchronous saves.
   useEffect(() => {
-    activeDocumentIdRef.current = activeDocument?.id ?? null;
-  }, [activeDocument?.id]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const warnBeforeDiscard = (event: BeforeUnloadEvent) => {
+      if (!sameDocumentText(draftRef.current, savedDraftRef.current)) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+
+    window.addEventListener("beforeunload", warnBeforeDiscard);
+    return () => {
+      window.removeEventListener("beforeunload", warnBeforeDiscard);
+    };
+  }, []);
 
   // Load conversations.
   useEffect(() => {
@@ -252,12 +320,143 @@ const [generationStatus, setGenerationStatus] = useState<
     };
   }, [project?.id]);
 
-  const handleBack = () => {
-    if (isProjectWorkspace && onBackToProjects) {
-      onBackToProjects();
-    } else {
-      onBackToDashboard?.();
+  const saveDocumentDraft = useCallback(async (documentId: string): Promise<boolean> => {
+    while (savePromiseRef.current) {
+      const currentSave = savePromiseRef.current;
+      if (!(await currentSave)) return false;
+      if (savePromiseRef.current === currentSave) {
+        savePromiseRef.current = null;
+      }
     }
+
+    const saveOperation = async (): Promise<boolean> => {
+      while (true) {
+        const draft = draftRef.current;
+        if (!draft || draft.id !== documentId) return false;
+        if (sameDocumentText(draft, savedDraftRef.current)) return true;
+
+        if (
+          mountedRef.current &&
+          activeDocumentIdRef.current === documentId
+        ) {
+          setSaveStatus("saving");
+        }
+
+        let updated: CreativeDocument;
+        try {
+          updated = await updateDocument(documentId, {
+            title: draft.title.trim() || "Untitled document",
+            content: draft.content,
+          });
+        } catch (saveError) {
+          if (
+            mountedRef.current &&
+            activeDocumentIdRef.current === documentId
+          ) {
+            setSaveStatus("error");
+            setError(
+              saveError instanceof Error
+                ? `Could not save your document: ${saveError.message}`
+                : "Could not save your document. Your edits are still here."
+            );
+          }
+          return false;
+        }
+
+        savedDraftRef.current = { ...draft };
+
+        if (mountedRef.current) {
+          setDocuments((current) =>
+            current.map((item) =>
+              item.id === updated.id ? updated : item
+            )
+          );
+        }
+
+        const latestDraft = draftRef.current;
+        if (!latestDraft || latestDraft.id !== documentId) return true;
+        if (latestDraft.version !== draft.version) continue;
+
+        if (
+          mountedRef.current &&
+          activeDocumentIdRef.current === documentId
+        ) {
+          setActiveDocument(updated);
+          setDocumentTitle(updated.title);
+          setDocumentContent(updated.content);
+          setSaveStatus("saved");
+          setError("");
+        }
+        return true;
+      }
+    };
+
+    const pendingSave = saveOperation();
+    savePromiseRef.current = pendingSave;
+    try {
+      return await pendingSave;
+    } finally {
+      if (savePromiseRef.current === pendingSave) {
+        savePromiseRef.current = null;
+      }
+    }
+  }, []);
+
+  const withDocumentSave = async (navigate: () => void) => {
+    if (navigationLockRef.current) return false;
+
+    navigationLockRef.current = true;
+    setIsSwitchingDocument(true);
+    try {
+      const currentDocumentId = activeDocumentIdRef.current;
+      if (
+        currentDocumentId &&
+        !(await saveDocumentDraft(currentDocumentId))
+      ) {
+        return false;
+      }
+
+      if (!mountedRef.current) return false;
+      navigate();
+      return true;
+    } finally {
+      navigationLockRef.current = false;
+      if (mountedRef.current) setIsSwitchingDocument(false);
+    }
+  };
+
+  const activateDocument = (document: CreativeDocument) => {
+    setSelection({ start: 0, end: 0 });
+    setPreview(null);
+    const version = editVersionRef.current + 1;
+    editVersionRef.current = version;
+    const draft: DocumentDraft = {
+      id: document.id,
+      title: document.title,
+      content: document.content,
+      version,
+    };
+
+    activeDocumentIdRef.current = document.id;
+    draftRef.current = draft;
+    savedDraftRef.current = { ...draft };
+    setActiveDocument(document);
+    setDocumentTitle(document.title);
+    setDocumentContent(document.content);
+    setSaveStatus("saved");
+    setError("");
+    setMode("writing");
+    setMobileMenuOpen(false);
+  };
+
+  const handleBack = () => {
+    void withDocumentSave(() => {
+      if (isProjectWorkspace && onBackToProjects) {
+        onBackToProjects();
+      } else {
+        onBackToDashboard?.();
+      }
+    });
   };
 
   // Open a saved conversation.
@@ -270,6 +469,7 @@ const [generationStatus, setGenerationStatus] = useState<
     setActiveConversation(conversation);
     setMessages([]);
     setPrompt("");
+    setRequestedAction("chat");
     setError("");
     setMobileMenuOpen(false);
     setIsLoadingMessages(true);
@@ -295,6 +495,7 @@ const [generationStatus, setGenerationStatus] = useState<
     setActiveConversation(null);
     setMessages([]);
     setPrompt("");
+    setRequestedAction("chat");
     setError("");
     setMobileMenuOpen(false);
   };
@@ -381,10 +582,19 @@ const [generationStatus, setGenerationStatus] = useState<
   // Save a chat message.
 // Save the user message and generate an AI response.
 
-const handleSend = async () => {
-  const trimmedPrompt = prompt.trim();
+const handleSend = useCallback(async (
+  promptOverride?: string,
+  automatic = false,
+  onText?: (chunk: string) => void
+): Promise<boolean> => {
+  const trimmedPrompt = (promptOverride ?? prompt).trim();
+  if (!automatic) autoSendStartedRef.current = true;
+  const actionToSend = requestedAction;
 
-  if (!trimmedPrompt || isSending) return;
+  if (!trimmedPrompt || isSending || isLoadingMessages) return false;
+
+  const controller = new AbortController();
+  abortRef.current = controller;
 
   setIsSending(true);
   setError("");
@@ -412,31 +622,47 @@ const handleSend = async () => {
       ]);
     }
 
-    const savedMessage = await sendMessage(conversation.id, {
-      role: "user",
-      content: trimmedPrompt,
-      metadata: {},
-    });
+    const lastMessage = messages[messages.length - 1];
+    const alreadySaved =
+      lastMessage?.role === "user" &&
+      lastMessage.content.trim() === trimmedPrompt;
 
-    setMessages((current) => [...current, savedMessage]);
-    setPrompt("");
+    if (!alreadySaved) {
+      const savedMessage = await sendMessage(conversation.id, {
+        role: "user",
+        content: trimmedPrompt,
+        metadata: {},
+      });
+
+      setMessages((current) => [...current, savedMessage]);
+    }
+
+    if (promptOverride === undefined) {
+      setPrompt("");
+    }
 
     setGenerationStatus("thinking");
 
     const completedMessage = await generateAIResponse(
       conversation.id,
       trimmedPrompt,
-      "chat",
+      actionToSend,
       (chunk) => {
         assistantMessageStarted = true;
         setGenerationStatus("creating");
         setStreamingText((current) => current + chunk);
-      }
+        onText?.(chunk);
+      },
+      controller.signal
     );
 
     setMessages((current) => [...current, completedMessage]);
     setStreamingText("");
+    setRequestedAction("chat");
+    return true;
   } catch (err) {
+    if (controller.signal.aborted) return false;
+
     setError(
       err instanceof Error
         ? err.message
@@ -448,22 +674,112 @@ const handleSend = async () => {
         "The response was interrupted. Please check your conversation before retrying."
       );
     }
+    return false;
   } finally {
     setStreamingText("");
     setGenerationStatus(null);
     setIsSending(false);
   }
+}, [
+  activeConversation,
+  isLoadingMessages,
+  isSending,
+  messages,
+  project,
+  prompt,
+  requestedAction,
+]);
+
+const handleSelectionTool = async (instruction: string) => {
+  const { start, end } = selection;
+  const original = documentContent.slice(start, end);
+  if (!activeDocument || !original.trim() || isSending) return;
+
+  const request = `${instruction} Reply with only the new text.\n\n${original}`;
+  if (request.length > 12000) {
+    setError("That selection is too long. Select a shorter passage.");
+    return;
+  }
+
+  setMode("chat");
+  setPreview({
+    documentId: activeDocument.id,
+    start,
+    end,
+    original,
+    result: "",
+    done: false,
+  });
+  const ok = await handleSend(request, false, (chunk) =>
+    setPreview((p) => p && { ...p, result: p.result + chunk })
+  );
+  setPreview((p) => (ok && p ? { ...p, done: true } : null));
 };
+
+const applyPreview = () => {
+  if (!preview) return;
+  const { documentId, start, end, original, result } = preview;
+  if (
+    activeDocument?.id !== documentId ||
+    documentContent.slice(start, end) !== original
+  ) {
+    setError("The text changed since you selected it. Select it again.");
+  } else {
+    handleContentChange(
+      documentContent.slice(0, start) +
+        result.trim() +
+        documentContent.slice(end)
+    );
+    setSelection({ start: 0, end: 0 });
+  }
+  setPreview(null);
+};
+
+const insertIntoDocument = (text: string) => {
+  if (!activeDocument) return;
+  const at = documentEditorRef.current?.selectionEnd ?? documentContent.length;
+  handleContentChange(
+    documentContent.slice(0, at) +
+      (at ? "\n\n" : "") +
+      text +
+      documentContent.slice(at)
+  );
+};
+
+useEffect(() => {
+  const submittedPrompt = initialPrompt.trim();
+  if (
+    !submittedPrompt ||
+    isLoadingConversations ||
+    autoSendStartedRef.current
+  ) {
+    return;
+  }
+
+  autoSendStartedRef.current = true;
+  void handleSend(submittedPrompt, true);
+}, [handleSend, initialPrompt, isLoadingConversations]);
 
 
   // Create a real document in the database.
   const handleCreateDocument = async () => {
-    if (isCreatingDocument) return;
+    if (isCreatingDocument || navigationLockRef.current) return;
 
+    navigationLockRef.current = true;
     setIsCreatingDocument(true);
+    setIsSwitchingDocument(true);
     setError("");
 
     try {
+      const currentDocumentId = activeDocumentIdRef.current;
+      if (
+        currentDocumentId &&
+        !(await saveDocumentDraft(currentDocumentId))
+      ) {
+        return;
+      }
+      if (!mountedRef.current) return;
+
       const newDocument = await createDocument({
         title: "Untitled document",
         content: "",
@@ -471,117 +787,114 @@ const handleSend = async () => {
         project_id: project?.id ?? null,
       });
 
+      if (!mountedRef.current) return;
       setDocuments((current) => [newDocument, ...current]);
-
-      setActiveDocument(newDocument);
-      setDocumentTitle(newDocument.title);
-      setDocumentContent(newDocument.content);
-      setSaveStatus("saved");
-      editVersionRef.current += 1;
-
-      setMode("writing");
-      setMobileMenuOpen(false);
+      activateDocument(newDocument);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to create your document."
-      );
+      if (mountedRef.current) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Unable to create your document."
+        );
+      }
     } finally {
-      setIsCreatingDocument(false);
+      navigationLockRef.current = false;
+      if (mountedRef.current) {
+        setIsCreatingDocument(false);
+        setIsSwitchingDocument(false);
+      }
     }
   };
 
   // Open an existing document.
   const handleOpenDocument = (document: CreativeDocument) => {
-    setActiveDocument(document);
-    setDocumentTitle(document.title);
-    setDocumentContent(document.content);
-    setSaveStatus("saved");
-    setError("");
-    editVersionRef.current += 1;
-    setMode("writing");
-    setMobileMenuOpen(false);
+    if (activeDocumentIdRef.current === document.id) {
+      setMode("writing");
+      setMobileMenuOpen(false);
+      return;
+    }
+
+    void withDocumentSave(() => activateDocument(document));
   };
 
   // Auto-save title and content after the user pauses typing.
   useEffect(() => {
-    if (!activeDocument) return;
-
-    const documentId = activeDocument.id;
-    const version = editVersionRef.current;
-
-    if (
-      documentTitle === activeDocument.title &&
-      documentContent === activeDocument.content
-    ) {
-      return;
-    }
-
-    setSaveStatus("unsaved");
+    const documentId = activeDocument?.id;
+    const draft = draftRef.current;
+    if (!documentId || !draft || draft.id !== documentId) return;
+    if (sameDocumentText(draft, savedDraftRef.current)) return;
 
     const timer = window.setTimeout(() => {
-      setSaveStatus("saving");
-
-      const saveOperation = async () => {
-        try {
-          const updated = await updateDocument(documentId, {
-            title: documentTitle.trim() || "Untitled document",
-            content: documentContent,
-          });
-
-          // Never let an old save overwrite a newer edit or document.
-          if (
-            activeDocumentIdRef.current === documentId &&
-            editVersionRef.current === version
-          ) {
-            setActiveDocument(updated);
-            setDocumentTitle(updated.title);
-            setDocuments((current) =>
-              current.map((item) =>
-                item.id === updated.id ? updated : item
-              )
-            );
-            setSaveStatus("saved");
-          }
-        } catch {
-          if (
-            activeDocumentIdRef.current === documentId &&
-            editVersionRef.current === version
-          ) {
-            setSaveStatus("error");
-          }
-        }
-      };
-
-      saveQueueRef.current = saveQueueRef.current.then(
-        saveOperation,
-        saveOperation
-      );
+      void saveDocumentDraft(documentId);
     }, 900);
 
     return () => {
       window.clearTimeout(timer);
     };
-  }, [activeDocument, documentTitle, documentContent]);
+  }, [
+    activeDocument?.id,
+    documentTitle,
+    documentContent,
+    saveDocumentDraft,
+  ]);
 
   const handleTitleChange = (value: string) => {
-    editVersionRef.current += 1;
+    const version = ++editVersionRef.current;
     setDocumentTitle(value);
+    setSaveStatus("unsaved");
+    setError("");
+    if (activeDocumentIdRef.current) {
+      draftRef.current = {
+        id: activeDocumentIdRef.current,
+        title: value,
+        content: documentContent,
+        version,
+      };
+    }
   };
 
   const handleContentChange = (value: string) => {
-    editVersionRef.current += 1;
+    const version = ++editVersionRef.current;
     setDocumentContent(value);
+    setSaveStatus("unsaved");
+    setError("");
+    if (activeDocumentIdRef.current) {
+      draftRef.current = {
+        id: activeDocumentIdRef.current,
+        title: documentTitle,
+        content: value,
+        version,
+      };
+    }
   };
 
   const handleToolClick = (toolName: string) => {
-    setPrompt((current) =>
-      current
-        ? `${toolName}: ${current}`
-        : `${toolName} the selected writing.`
-    );
+    const editor = documentEditorRef.current;
+    const selection =
+      editor && editor.selectionEnd > editor.selectionStart
+        ? editor.value.slice(editor.selectionStart, editor.selectionEnd).trim()
+        : "";
+    const documentText = documentContent.trim();
+    const currentPrompt = prompt.trim();
+    const source = selection || documentText || currentPrompt;
 
+    if (source) {
+      const sourceLabel = selection
+        ? "Selected passage"
+        : documentText
+          ? "Document text"
+          : "User-provided text";
+      setPrompt(
+        `${toolName}. Work only with the following ${sourceLabel.toLowerCase()} and preserve the author's voice:\n\n<writing>\n${source}\n</writing>`
+      );
+      setError("");
+    } else {
+      setPrompt(`${toolName}: `);
+      setError("Add writing or a prompt for Bibble to work on.");
+    }
+
+    setRequestedAction(toolActions[toolName] || "chat");
     setMode("chat");
     setShowTools(false);
   };
@@ -638,7 +951,7 @@ const handleSend = async () => {
         <button
           className="workspace-new-chat"
           onClick={handleCreateDocument}
-          disabled={isCreatingDocument}
+          disabled={isCreatingDocument || isSwitchingDocument}
           style={{ marginTop: 8, background: "#F3E6ED", color: "#99415F" }}
         >
           <FilePlus2 size={17} />
@@ -659,12 +972,14 @@ const handleSend = async () => {
 
           <button
             onClick={() => {
-              setMobileMenuOpen(false);
-              if (isProjectWorkspace) {
-                onBackToProjects?.();
-              } else {
-                onOpenProjects?.();
-              }
+              void withDocumentSave(() => {
+                setMobileMenuOpen(false);
+                if (isProjectWorkspace) {
+                  onBackToProjects?.();
+                } else {
+                  onOpenProjects?.();
+                }
+              });
             }}
           >
             <Folder size={18} />
@@ -688,8 +1003,10 @@ const handleSend = async () => {
           </button>
                     <button
             onClick={() => {
-              setMobileMenuOpen(false);
-              onOpenTemplates?.();
+                        void withDocumentSave(() => {
+                          setMobileMenuOpen(false);
+                          onOpenTemplates?.();
+                        });
             }}
           >
             <FileText size={18} />
@@ -724,6 +1041,7 @@ const handleSend = async () => {
                     : ""
                 }`}
                 onClick={() => handleOpenDocument(document)}
+                disabled={isSwitchingDocument}
                 title={document.title}
               >
                 <FileText size={17} />
@@ -1006,7 +1324,7 @@ const handleSend = async () => {
             <button
               aria-label="New document"
               onClick={handleCreateDocument}
-              disabled={isCreatingDocument}
+              disabled={isCreatingDocument || isSwitchingDocument}
             >
               <Plus size={20} />
             </button>
@@ -1054,7 +1372,7 @@ const handleSend = async () => {
                     padding: "12px 20px",
                   }}
                   onClick={handleCreateDocument}
-                  disabled={isCreatingDocument}
+                  disabled={isCreatingDocument || isSwitchingDocument}
                 >
                   <Plus size={17} />
                   {isCreatingDocument ? "Creating..." : "Create document"}
@@ -1126,12 +1444,45 @@ const handleSend = async () => {
                       <Clock3 size={15} />
                     )}
                     {saveLabel}
+                    {saveStatus === "error" && activeDocument && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void saveDocumentDraft(activeDocument.id)
+                        }
+                        style={{
+                          border: 0,
+                          padding: 0,
+                          color: "#99415F",
+                          background: "transparent",
+                          textDecoration: "underline",
+                          cursor: "pointer",
+                        }}
+                      >
+                        Retry
+                      </button>
+                    )}
                   </div>
                 </div>
+
+                {error && (
+                  <p
+                    role="alert"
+                    style={{
+                      color: "#B33C50",
+                      fontSize: 13,
+                      lineHeight: 1.5,
+                      margin: "0 0 12px",
+                    }}
+                  >
+                    {error}
+                  </p>
+                )}
 
                 <input
                   value={documentTitle}
                   onChange={(event) => handleTitleChange(event.target.value)}
+                  disabled={isSwitchingDocument}
                   placeholder="Untitled document"
                   aria-label="Document title"
                   style={{
@@ -1173,28 +1524,37 @@ const handleSend = async () => {
 
                     <select
                       value={activeDocument.document_type}
+                      disabled={isSwitchingDocument}
                       onChange={(event) => {
                         const value = event.target.value as DocumentType;
+                        const documentId = activeDocument.id;
+                        setError("");
 
-                        editVersionRef.current += 1;
-
-                        setActiveDocument((current) =>
-                          current
-                            ? { ...current, document_type: value }
-                            : current
-                        );
-
-                        setDocuments((current) =>
-                          current.map((item) =>
-                            item.id === activeDocument.id
-                              ? { ...item, document_type: value }
-                              : item
-                          )
-                        );
-
-                        updateDocument(activeDocument.id, {
+                        void updateDocument(documentId, {
                           document_type: value,
-                        }).catch(() => setSaveStatus("error"));
+                        }).then((updated) => {
+                          if (!mountedRef.current) return;
+                          setDocuments((current) =>
+                            current.map((item) =>
+                              item.id === updated.id ? updated : item
+                            )
+                          );
+                          if (activeDocumentIdRef.current === documentId) {
+                            setActiveDocument(updated);
+                          }
+                        }).catch((updateError: unknown) => {
+                          if (
+                            !mountedRef.current ||
+                            activeDocumentIdRef.current !== documentId
+                          ) {
+                            return;
+                          }
+                          setError(
+                            updateError instanceof Error
+                              ? `Could not update document type: ${updateError.message}`
+                              : "Could not update document type."
+                          );
+                        });
                       }}
                       style={{
                         border: "1px solid #EEDBD3",
@@ -1222,11 +1582,47 @@ const handleSend = async () => {
                   </span>
                 </div>
 
+                <div className="tool-row" aria-label="Tools for selected text">
+                  {SELECTION_TOOLS.map((tool) => (
+                    <button
+                      type="button"
+                      key={tool.label}
+                      disabled={isSending || selection.start === selection.end}
+                      onClick={() => void handleSelectionTool(tool.instruction)}
+                    >
+                      {tool.label}
+                    </button>
+                  ))}
+                </div>
+                {preview && preview.documentId === activeDocument?.id && (
+                  <div className="selection-preview" aria-live="polite">
+                    {preview.result || "Bibble is thinking..."}
+                    {preview.done && (
+                      <div className="tool-row">
+                        <button type="button" onClick={applyPreview}>
+                          Replace
+                        </button>
+                        <button type="button" onClick={() => setPreview(null)}>
+                          Discard
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <textarea
+                  ref={documentEditorRef}
+                  onSelect={(event) =>
+                    setSelection({
+                      start: event.currentTarget.selectionStart,
+                      end: event.currentTarget.selectionEnd,
+                    })
+                  }
                   value={documentContent}
                   onChange={(event) =>
                     handleContentChange(event.target.value)
                   }
+                  disabled={isSwitchingDocument}
                   placeholder="Every great piece of writing begins somewhere...
 
 Start writing here. Don't worry about making it perfect. Let the ideas flow."
@@ -1341,6 +1737,13 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
           ? "Develop your ideas, explore new directions, and build your project one thought at a time."
           : "Share a thought, a feeling, or a half-written idea. Let's create something together."}
       </p>
+      <div className="tool-row">
+        {STARTERS.map((starter) => (
+          <button type="button" key={starter} onClick={() => setPrompt(starter)}>
+            {starter}
+          </button>
+        ))}
+      </div>
     </div>
   ) : (
     <>
@@ -1355,14 +1758,58 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
             </div>
           )}
 
-          <div className="workspace-message-content">
+          <div
+            className={`workspace-message-content ${
+              message.role === "assistant" ? "workspace-assistant-markdown" : ""
+            }`}
+          >
             {message.role === "assistant" && (
               <div className="workspace-message-author">
                 Bibble AI
               </div>
             )}
 
-            <p>{message.content}</p>
+            {message.role === "assistant" ? (
+              <ReactMarkdown>{message.content}</ReactMarkdown>
+            ) : (
+              <p>{message.content}</p>
+            )}
+            {message.role === "assistant" && (
+              <div className="tool-row">
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigator.clipboard
+                      .writeText(message.content)
+                      .catch(() => setError("Could not copy."))
+                  }
+                >
+                  Copy
+                </button>
+                {activeDocument && (
+                  <button
+                    type="button"
+                    onClick={() => insertIntoDocument(message.content)}
+                  >
+                    Insert into document
+                  </button>
+                )}
+                {message.id === messages[messages.length - 1]?.id && (
+                  <button
+                    type="button"
+                    disabled={isSending}
+                    onClick={() => {
+                      const last = [...messages]
+                        .reverse()
+                        .find((m) => m.role === "user");
+                      if (last) void handleSend(last.content);
+                    }}
+                  >
+                    Regenerate
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       ))}
@@ -1404,12 +1851,12 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
             <Sparkles size={16} />
           </div>
 
-          <div className="workspace-message-content">
+          <div className="workspace-message-content workspace-assistant-markdown">
             <div className="workspace-message-author">
               Bibble AI
             </div>
 
-            <p>{streamingText}</p>
+            <ReactMarkdown>{streamingText}</ReactMarkdown>
           </div>
         </div>
       )}
@@ -1418,6 +1865,30 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
 </div>
 
 
+
+            <div className="workspace-mobile-tools">
+              <button
+                onClick={() => setShowTools((current) => !current)}
+                aria-expanded={showTools}
+              >
+                <WandSparkles size={17} />
+                Creative tools
+                <ChevronDown size={15} />
+              </button>
+
+              {showTools && (
+                <div className="workspace-mobile-tool-menu">
+                  {tools.map((tool) => (
+                    <button
+                      key={tool.name}
+                      onClick={() => handleToolClick(tool.name)}
+                    >
+                      {tool.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="workspace-composer-area">
               {error && (
@@ -1446,7 +1917,9 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
                       : "Tell Bibble what's on your mind..."
                   }
                   rows={2}
-                  disabled={isSending || isLoadingMessages}
+                  disabled={
+                    isSending || isLoadingMessages || isLoadingConversations
+                  }
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !event.shiftKey) {
                       event.preventDefault();
@@ -1460,20 +1933,27 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
                     <Sparkles size={14} />
                     <span>
                       {isSending
-                        ? "Saving your message..."
+                        ? "Bibble is replying. Press × to stop."
                         : "Let your imagination lead"}
                     </span>
                   </div>
 
                   <button
                     className="workspace-send-button"
-                    onClick={handleSend}
-                    disabled={
-                      !prompt.trim() || isSending || isLoadingMessages
+                    onClick={
+                      isSending
+                        ? () => abortRef.current?.abort()
+                        : () => void handleSend()
                     }
-                    aria-label="Send message"
+                    disabled={
+                      !isSending &&
+                      (!prompt.trim() ||
+                        isLoadingMessages ||
+                        isLoadingConversations)
+                    }
+                    aria-label={isSending ? "Stop reply" : "Send message"}
                   >
-                    <ArrowUp size={19} />
+                    {isSending ? <X size={19} /> : <ArrowUp size={19} />}
                   </button>
                 </div>
               </div>
@@ -1601,26 +2081,6 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
         </div>
       </aside>
 
-      <div className="workspace-mobile-tools">
-        <button onClick={() => setShowTools((current) => !current)}>
-          <WandSparkles size={17} />
-          Creative tools
-          <ChevronDown size={15} />
-        </button>
-
-        {showTools && (
-          <div className="workspace-mobile-tool-menu">
-            {tools.map((tool) => (
-              <button
-                key={tool.name}
-                onClick={() => handleToolClick(tool.name)}
-              >
-                {tool.name}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
     </div>
   );
 }

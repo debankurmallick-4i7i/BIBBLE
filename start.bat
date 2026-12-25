@@ -27,16 +27,16 @@ pause
 goto MENU
 
 :FRONTEND
-start "BIBBLE Frontend" %SystemRoot%\System32\cmd.exe /k "cd /d D:\bibble\BIBBLE\frontend && npm run dev"
+start "BIBBLE Frontend" /D "%~dp0frontend" "%SystemRoot%\System32\cmd.exe" /k "npm run dev"
 goto MENU
 
 :BACKEND
-start "BIBBLE Backend" %SystemRoot%\System32\cmd.exe /k "cd /d D:\bibble\BIBBLE\backend && .venv\Scripts\activate && uvicorn app.main:app --reload"
+start "BIBBLE Backend" /D "%~dp0backend" "%SystemRoot%\System32\cmd.exe" /k "call .venv\Scripts\activate.bat && uvicorn app.main:app --reload"
 goto MENU
 
 :BOTH
-start "BIBBLE Frontend" %SystemRoot%\System32\cmd.exe /k "cd /d D:\bibble\BIBBLE\frontend && npm run dev"
-start "BIBBLE Backend" %SystemRoot%\System32\cmd.exe /k "cd /d D:\bibble\BIBBLE\backend && .venv\Scripts\activate && uvicorn app.main:app --reload"
+start "BIBBLE Frontend" /D "%~dp0frontend" "%SystemRoot%\System32\cmd.exe" /k "npm run dev"
+start "BIBBLE Backend" /D "%~dp0backend" "%SystemRoot%\System32\cmd.exe" /k "call .venv\Scripts\activate.bat && uvicorn app.main:app --reload"
 goto MENU
 
 :EXIT

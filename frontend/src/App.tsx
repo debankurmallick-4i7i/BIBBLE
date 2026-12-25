@@ -19,6 +19,8 @@ import {
   registerUser,
   getMyProfile,
   updateMyProfile,
+  requestPasswordReset,
+  completePasswordReset,
 } from './services/api'
 
 import type {
@@ -53,6 +55,38 @@ const INACTIVITY_LIMIT = 36 * 60 * 60 * 1000
 const LAST_ACTIVITY_KEY = 'bibble_last_activity'
 const ACCESS_TOKEN_KEY = 'bibble_access_token'
 const REFRESH_TOKEN_KEY = 'bibble_refresh_token'
+
+interface PasswordRecoverySession {
+  accessToken: string
+  refreshToken: string
+}
+
+function readPasswordRecoverySession(): PasswordRecoverySession | null {
+  const fragment = new URLSearchParams(window.location.hash.slice(1))
+  const query = new URLSearchParams(window.location.search)
+  const recoveryType = fragment.get('type') || query.get('type')
+  const accessToken =
+    fragment.get('access_token') || query.get('access_token')
+  const refreshToken =
+    fragment.get('refresh_token') || query.get('refresh_token')
+
+  if (
+    recoveryType !== 'recovery' ||
+    !accessToken ||
+    !refreshToken
+  ) {
+    return null
+  }
+
+  return { accessToken, refreshToken }
+}
+
+function clearPasswordRecoveryUrl() {
+  const url = new URL(window.location.href)
+  url.hash = ''
+  url.searchParams.delete('password-reset')
+  window.history.replaceState(null, '', `${url.pathname}${url.search}`)
+}
 
 function clearSession() {
   localStorage.removeItem(ACCESS_TOKEN_KEY)
@@ -118,6 +152,15 @@ function App() {
 
   const [notice, setNotice] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isForgotPassword, setIsForgotPassword] = useState(false)
+  const [isPasswordResetLink, setIsPasswordResetLink] = useState(
+    () =>
+      new URLSearchParams(window.location.search).get('password-reset') === '1'
+  )
+  const [recoverySession, setRecoverySession] =
+    useState<PasswordRecoverySession | null>(readPasswordRecoverySession)
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmNewPassword, setConfirmNewPassword] = useState('')
 
 const [museMood, setMuseMood] = useState<
   | 'idle'
@@ -160,6 +203,9 @@ const [museMood, setMuseMood] = useState<
     useState(false)
 
   const isRegister = mode === 'register'
+  const isPasswordRecovery = Boolean(
+    recoverySession || isPasswordResetLink
+  )
 
   // Bibble's password-reaction timer.
 const innocentTimer = useRef<number | null>(null)
@@ -206,12 +252,30 @@ useEffect(() => {
   return () => clearInnocentTimer()
 }, [])
 
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      clearSession()
+      setIsAuthenticated(false)
+      setProfile(null)
+      setCurrentView('dashboard')
+      setInitialPrompt('')
+      setSelectedProject(null)
+      setNotice('Your session expired. Please log in again.')
+    }
+
+    window.addEventListener('bibble:session-expired', handleSessionExpired)
+    return () => {
+      window.removeEventListener(
+        'bibble:session-expired',
+        handleSessionExpired
+      )
+    }
+  }, [])
 
 
   // Load the real profile whenever an authenticated session is available.
   useEffect(() => {
     if (!isAuthenticated) {
-      setProfile(null)
       return
     }
 
@@ -391,10 +455,78 @@ function changeMode(
 ) {
   clearInnocentTimer()
   setMode(nextMode)
+  setIsForgotPassword(false)
   setNotice('')
   setPassword('')
   setShowPassword(false)
   setMuseMood('idle')
+}
+
+async function handleForgotPasswordSubmit(
+  event: FormEvent<HTMLFormElement>
+) {
+  event.preventDefault()
+  setNotice('')
+  setIsSubmitting(true)
+
+  try {
+    const response = await requestPasswordReset(email)
+    setNotice(response.message)
+  } catch (error) {
+    setNotice(
+      error instanceof Error
+        ? error.message
+        : 'Unable to request a password reset right now.'
+    )
+  } finally {
+    setIsSubmitting(false)
+  }
+}
+
+async function handlePasswordResetSubmit(
+  event: FormEvent<HTMLFormElement>
+) {
+  event.preventDefault()
+  setNotice('')
+
+  if (!recoverySession) {
+    setNotice('This password reset link is invalid or expired.')
+    return
+  }
+
+  if (newPassword !== confirmNewPassword) {
+    setNotice('Your passwords do not match.')
+    return
+  }
+
+  setIsSubmitting(true)
+  try {
+    const response = await completePasswordReset(
+      recoverySession.accessToken,
+      recoverySession.refreshToken,
+      newPassword
+    )
+    clearSession()
+    clearPasswordRecoveryUrl()
+    setRecoverySession(null)
+    setIsPasswordResetLink(false)
+    setIsForgotPassword(false)
+    setIsAuthenticated(false)
+    setProfile(null)
+    setPassword('')
+    setNewPassword('')
+    setConfirmNewPassword('')
+    setMode('login')
+    setNotice(`${response.message} Please log in with your new password.`)
+  } catch (error) {
+    setNotice(
+      error instanceof Error
+        ? error.message
+        : 'Unable to update your password. Request a new reset link.'
+    )
+  } finally {
+    setIsSubmitting(false)
+  }
 }
 
   // Open the general AI Companion.
@@ -492,7 +624,7 @@ function changeMode(
   }
 
   // Authenticated application.
-  if (isAuthenticated) {
+  if (isAuthenticated && !isPasswordRecovery) {
     if (isProfileLoading || !profile) {
       return (
         <main className="auth-page">
@@ -885,24 +1017,35 @@ function changeMode(
               </span>
 
               <h2>
-                {isRegister
-                  ? 'Create your account'
-                  : 'Welcome back'}
+                {isPasswordRecovery
+                  ? 'Choose a new password'
+                  : isForgotPassword
+                    ? 'Reset your password'
+                    : isRegister
+                      ? 'Create your account'
+                      : 'Welcome back'}
               </h2>
 
               <p>
-                {isRegister
-                  ? 'Your next great idea starts here.'
-                  : 'Pick up where your imagination left off.'}
+                {isPasswordRecovery
+                  ? 'Choose a new password for your Bibble account.'
+                  : isForgotPassword
+                    ? 'We will email you a secure password reset link.'
+                    : isRegister
+                      ? 'Your next great idea starts here.'
+                      : 'Pick up where your imagination left off.'}
               </p>
 
-              <p className="form-bengali">
-                {isRegister
-                  ? 'তোমার সৃজনশীল যাত্রা শুরু হোক।'
-                  : 'আবার ফিরে আসার জন্য ধন্যবাদ।'}
-              </p>
+              {!isPasswordRecovery && !isForgotPassword && (
+                <p className="form-bengali">
+                  {isRegister
+                    ? 'তোমার সৃজনশীল যাত্রা শুরু হোক।'
+                    : 'আবার ফিরে আসার জন্য ধন্যবাদ।'}
+                </p>
+              )}
             </div>
 
+            {!isPasswordRecovery && !isForgotPassword && (
             <div className="auth-tabs" role="tablist">
               <button
                 type="button"
@@ -924,7 +1067,111 @@ function changeMode(
                 Create account
               </button>
             </div>
+            )}
 
+            {isPasswordRecovery ? (
+              <form onSubmit={handlePasswordResetSubmit}>
+                {recoverySession ? (
+                  <>
+                    <div className="form-field">
+                      <label htmlFor="new-password">New password</label>
+                      <input
+                        id="new-password"
+                        type="password"
+                        value={newPassword}
+                        onChange={(event) =>
+                          setNewPassword(event.target.value)
+                        }
+                        autoComplete="new-password"
+                        minLength={8}
+                        maxLength={128}
+                        required
+                      />
+                    </div>
+                    <div className="form-field">
+                      <label htmlFor="confirm-new-password">
+                        Confirm new password
+                      </label>
+                      <input
+                        id="confirm-new-password"
+                        type="password"
+                        value={confirmNewPassword}
+                        onChange={(event) =>
+                          setConfirmNewPassword(event.target.value)
+                        }
+                        autoComplete="new-password"
+                        minLength={8}
+                        maxLength={128}
+                        required
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="submit-button"
+                      disabled={isSubmitting}
+                    >
+                      {isSubmitting ? 'Please wait...' : 'Update password'}
+                    </button>
+                  </>
+                ) : (
+                  <p className="form-notice" role="alert">
+                    This password reset link is invalid or expired. Request a
+                    new link to continue.
+                  </p>
+                )}
+                {notice && (
+                  <p className="form-notice" role="status">{notice}</p>
+                )}
+                <button
+                  type="button"
+                  className="forgot-password-button"
+                  onClick={() => {
+                    clearPasswordRecoveryUrl()
+                    setRecoverySession(null)
+                    setIsPasswordResetLink(false)
+                    setIsForgotPassword(false)
+                    setNotice('')
+                  }}
+                >
+                  Back to log in
+                </button>
+              </form>
+            ) : isForgotPassword ? (
+              <form onSubmit={handleForgotPasswordSubmit}>
+                <div className="form-field">
+                  <label htmlFor="reset-email">Email address</label>
+                  <input
+                    id="reset-email"
+                    type="email"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    autoComplete="email"
+                    required
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="submit-button"
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? 'Please wait...' : 'Send reset link'}
+                </button>
+                {notice && (
+                  <p className="form-notice" role="status">{notice}</p>
+                )}
+                <button
+                  type="button"
+                  className="forgot-password-button"
+                  onClick={() => {
+                    setIsForgotPassword(false)
+                    setNotice('')
+                  }}
+                >
+                  Back to log in
+                </button>
+              </form>
+            ) : (
             <form onSubmit={handleSubmit}>
               {isRegister && (
                 <div className="form-field">
@@ -1023,6 +1270,16 @@ function changeMode(
                   <span className="remember-note">
                     Your ideas are yours. Always.
                   </span>
+                  <button
+                    type="button"
+                    className="forgot-password-button"
+                    onClick={() => {
+                      setIsForgotPassword(true)
+                      setNotice('')
+                    }}
+                  >
+                    Forgot password?
+                  </button>
                 </div>
               )}
 
@@ -1048,11 +1305,9 @@ function changeMode(
                 </p>
               )}
             </form>
+            )}
 
-            <div className="form-divider">
-              <span>OR</span>
-            </div>
-
+            {!isPasswordRecovery && !isForgotPassword && (
             <p className="switch-mode">
               {isRegister
                 ? 'Already have an account?'
@@ -1067,11 +1322,14 @@ function changeMode(
                 {isRegister ? 'Log in' : 'Create one'}
               </button>
             </p>
+            )}
 
+            {!isPasswordRecovery && !isForgotPassword && (
             <p className="terms-note">
               By continuing, you agree to use Bibble responsibly and respect
               the creativity of others.
             </p>
+            )}
           </div>
         </section>
       </section>
