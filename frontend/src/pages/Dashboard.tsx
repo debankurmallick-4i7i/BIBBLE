@@ -28,6 +28,8 @@ import {
 
 import { createProject, getProjects } from '../services/api'
 import type { Project } from '../services/api'
+import MiniMuse from '../components/MiniMuse'
+import { useToast } from '../components/Toast'
 
 import './Dashboard.css'
 
@@ -67,6 +69,7 @@ type DashboardProps = {
   onOpenProjects?: () => void
   onOpenTemplates?: () => void
   onOpenProject?: (project: Project) => void
+  onOpenCommandMenu?: () => void
   userName: string
   userEmail: string
   onEditProfile: () => void
@@ -115,11 +118,13 @@ function Dashboard({
   onOpenProjects,
   onOpenTemplates,
   onOpenProject,
+  onOpenCommandMenu,
   userName,
   userEmail,
   onEditProfile,
   onLogout,
 }: DashboardProps) {
+  const { showToast } = useToast()
   const [menuOpen, setMenuOpen] = useState(false)
   const [prompt, setPrompt] = useState('')
 
@@ -296,6 +301,7 @@ function Dashboard({
       setIsCreateOpen(false)
       setNewProjectTitle('')
       setNewProjectDescription('')
+      showToast(`Created "${createdProject.title}"`, 'success')
 
       if (onOpenProject) {
         onOpenProject(createdProject)
@@ -726,6 +732,21 @@ function Dashboard({
               )}
             </div>
 
+            {/* Command menu trigger */}
+            {onOpenCommandMenu && (
+              <button
+                type="button"
+                className="dashboard-cmd-button"
+                onClick={onOpenCommandMenu}
+                aria-label="Open command menu (Ctrl+K)"
+                title="Open command menu (Ctrl+K)"
+              >
+                <Search size={15} />
+                <span className="dashboard-cmd-label">Jump to...</span>
+                <span className="bibble-kbd">Ctrl+K</span>
+              </button>
+            )}
+
             {/* Notifications: currently an honest empty state */}
             <div style={{ position: 'relative' }}>
               <button
@@ -871,6 +892,11 @@ function Dashboard({
               </button>
             </div>
 
+            <div className="hero-companions">
+              <MiniMuse variant="dashboard" />
+              <span className="hero-companions-hint">click a friend ✦</span>
+            </div>
+
             <div className="hero-decoration" aria-hidden="true">
               <div className="hero-wave hero-wave-one" />
               <div className="hero-wave hero-wave-two" />
@@ -899,7 +925,7 @@ function Dashboard({
 
                 return (
                   <button
-                    className={`category-card ${category.className}`}
+                    className={`category-card bibble-card-lift ${category.className}`}
                     key={category.title}
                     onClick={() => openCreateProject(category.projectType)}
                   >
@@ -946,12 +972,16 @@ function Dashboard({
               </div>
 
               {isLoadingProjects ? (
-                <div className="dashboard-empty-projects">
-                  <LoaderCircle
-                    size={25}
-                    style={{ animation: 'bibble-spin 1s linear infinite' }}
-                  />
-                  <p>Loading your projects...</p>
+                <div className="dashboard-skeleton-list" aria-label="Loading projects">
+                  {[0, 1, 2].map((item) => (
+                    <div key={item} className="dashboard-skeleton-row">
+                      <div className="bibble-skeleton dashboard-skeleton-icon" />
+                      <div className="dashboard-skeleton-lines">
+                        <div className="bibble-skeleton dashboard-skeleton-title" />
+                        <div className="bibble-skeleton dashboard-skeleton-meta" />
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ) : projectError ? (
                 <div className="dashboard-empty-projects">
@@ -975,6 +1005,7 @@ function Dashboard({
                     <button
                       type="button"
                       key={project.id}
+                      className="bibble-card-lift dashboard-recent-card"
                       onClick={() => openProject(project)}
                       style={{
                         width: '100%',

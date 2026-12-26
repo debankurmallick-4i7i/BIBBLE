@@ -21,6 +21,7 @@ import {
   updateMyProfile,
   requestPasswordReset,
   completePasswordReset,
+  getProjects,
 } from './services/api'
 
 import type {
@@ -37,10 +38,10 @@ import './App.css'
 
 
 import BibbleMuse from './components/BibbleMuse'
-
 import MiniMuse from './components/MiniMuse'
-
 import LiveDateTime from './components/LiveDateTime'
+import { CommandMenu } from './components/CommandMenu'
+import { ToastProvider } from './components/Toast'
 
 
 type AppView =
@@ -186,6 +187,9 @@ const [museMood, setMuseMood] = useState<
 
   const [selectedProject, setSelectedProject] =
     useState<Project | null>(null)
+
+  const [commandMenuOpen, setCommandMenuOpen] = useState(false)
+  const [commandProjects, setCommandProjects] = useState<Project[]>([])
 
   // Real authenticated user profile.
   const [profile, setProfile] =
@@ -529,36 +533,96 @@ async function handlePasswordResetSubmit(
   }
 }
 
+  // Global Ctrl+K / Cmd+K command menu shortcut.
+  useEffect(() => {
+    if (!isAuthenticated || isPasswordRecovery) return
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setCommandMenuOpen((open) => !open)
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isAuthenticated, isPasswordRecovery])
+
+  // Refresh projects when command menu opens.
+  useEffect(() => {
+    if (!commandMenuOpen || !isAuthenticated) return
+    let cancelled = false
+    getProjects()
+      .then((list) => {
+        if (!cancelled) setCommandProjects(list)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [commandMenuOpen, isAuthenticated])
+
+  // Browser Back / Forward support for app views.
+  useEffect(() => {
+    if (!isAuthenticated || isPasswordRecovery) return
+
+    const currentState = window.history.state as
+      | { bibbleView?: AppView; project?: Project | null }
+      | null
+    if (!currentState?.bibbleView) {
+      window.history.replaceState(
+        { bibbleView: 'dashboard', project: null },
+        '',
+        window.location.href
+      )
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      const state = event.state as
+        | { bibbleView?: AppView; project?: Project | null }
+        | null
+      const nextView = state?.bibbleView ?? 'dashboard'
+      setCurrentView(nextView)
+      setSelectedProject(state?.project ?? null)
+      setInitialPrompt('')
+    }
+
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [isAuthenticated, isPasswordRecovery])
+
+  function navigateTo(nextView: AppView, project: Project | null = null, prompt = '') {
+    setSelectedProject(project)
+    setInitialPrompt(prompt)
+    setCurrentView(nextView)
+    window.history.pushState(
+      { bibbleView: nextView, project },
+      '',
+      window.location.href
+    )
+  }
+
   // Open the general AI Companion.
   function openCompanion(prompt = '') {
-    setSelectedProject(null)
-    setInitialPrompt(prompt)
-    setCurrentView('workspace')
+    navigateTo('workspace', null, prompt)
   }
 
   // Open a selected project.
   function openProject(project: Project) {
-    setSelectedProject(project)
-    setInitialPrompt('')
-    setCurrentView('project-workspace')
+    navigateTo('project-workspace', project, '')
   }
 
   function returnToDashboard() {
-    setCurrentView('dashboard')
-    setInitialPrompt('')
-    setSelectedProject(null)
+    navigateTo('dashboard', null, '')
   }
 
   function returnToProjects() {
-    setCurrentView('projects')
-    setInitialPrompt('')
+    navigateTo('projects', null, '')
   }
 
   // Open the Templates page.
   function openTemplates() {
-    setCurrentView('templates')
-    setInitialPrompt('')
-    setSelectedProject(null)
+    navigateTo('templates', null, '')
   }
 
   // Open the profile editor.
@@ -644,12 +708,16 @@ async function handlePasswordResetSubmit(
     }
 
     return (
-      <>
+      <ToastProvider>
+       <div
+         key={`${currentView}-${selectedProject?.id ?? 'none'}`}
+         className="bibble-page-enter"
+       >
        {currentView === 'project-workspace' && selectedProject ? (
  <AIWorkspace
   project={selectedProject}
   onBackToProjects={returnToProjects}
-  onOpenProjects={() => setCurrentView('projects')}
+  onOpenProjects={() => navigateTo('projects')}
   onOpenTemplates={openTemplates}
   userName={profile.display_name}
   userEmail={profile.email}
@@ -658,7 +726,7 @@ async function handlePasswordResetSubmit(
  <AIWorkspace
   onBackToDashboard={returnToDashboard}
   initialPrompt={initialPrompt}
-  onOpenProjects={() => setCurrentView('projects')}
+  onOpenProjects={() => navigateTo('projects')}
   onOpenTemplates={openTemplates}
   userName={profile.display_name}
   userEmail={profile.email}
@@ -671,7 +739,7 @@ async function handlePasswordResetSubmit(
         ) : currentView === 'templates' ? (
           <Templates
             onBackToDashboard={returnToDashboard}
-            onOpenProjects={() => setCurrentView('projects')}
+            onOpenProjects={() => navigateTo('projects')}
             onOpenCompanion={openCompanion}
             userName={profile.display_name}
             userEmail={profile.email}
@@ -679,15 +747,30 @@ async function handlePasswordResetSubmit(
         ) : (
           <Dashboard
             onOpenCompanion={openCompanion}
-            onOpenProjects={() => setCurrentView('projects')}
+            onOpenProjects={() => navigateTo('projects')}
             onOpenTemplates={openTemplates}
             onOpenProject={openProject}
+            onOpenCommandMenu={() => setCommandMenuOpen(true)}
             userName={profile.display_name}
             userEmail={profile.email}
             onEditProfile={openProfileEditor}
             onLogout={handleLogout}
           />
         )}
+       </div>
+
+       <CommandMenu
+         open={commandMenuOpen}
+         onClose={() => setCommandMenuOpen(false)}
+         projects={commandProjects}
+         onDashboard={returnToDashboard}
+         onProjects={() => navigateTo('projects')}
+         onCompanion={() => openCompanion()}
+         onTemplates={openTemplates}
+         onOpenProject={openProject}
+         onEditProfile={openProfileEditor}
+         onLogout={handleLogout}
+       />
 
         {isProfileEditorOpen && (
           <div
@@ -915,7 +998,7 @@ async function handlePasswordResetSubmit(
             </section>
           </div>
         )}
-      </>
+      </ToastProvider>
     )
   }
 

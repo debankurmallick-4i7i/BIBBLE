@@ -155,7 +155,8 @@
   display: flex;
   justify-content: center;
   gap: 48px;
-  transition: transform 300ms ease;
+  transform: translate(var(--eye-x, 0px), var(--eye-y, 0px));
+  transition: transform 120ms ease-out;
 }
 
 .muse-eye {
@@ -1248,12 +1249,74 @@
 
 /* Respect reduced-motion preferences */
 @media (prefers-reduced-motion: reduce) {
+  .bibble-muse-scene *,
   .mood-sneaking .muse-character,
   .mood-caught .muse-character,
   .mood-innocent .muse-character,
-  .mood-suspicious .muse-character {
+  .mood-suspicious .muse-character,
+  .mood-saved .muse-character,
+  .mood-success .muse-character,
+  .mood-thinking .muse-character {
     animation: none !important;
   }
+}
+
+/* Saved mood: tiny happy hop + bright blush */
+.mood-saved .muse-character {
+  animation: muse-success-bounce 650ms ease-out 1;
+}
+
+.mood-saved .muse-mouth {
+  width: 18px;
+  height: 9px;
+}
+
+.mood-saved .muse-blush {
+  opacity: 1;
+  transform: scale(1.18);
+}
+
+/* Workspace mascot caption */
+.muse-workspace {
+  max-width: 100%;
+  height: 150px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.muse-workspace .muse-desk {
+  position: relative;
+  height: 120px;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.muse-workspace .muse-character {
+  transform: scale(0.46);
+  transform-origin: center bottom;
+  margin-top: 0;
+}
+
+.muse-workspace-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #faf2ed;
+  border: 1px solid #eedbd3;
+  color: #71636c;
+  font-size: 11px;
+  line-height: 1.2;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* CUP ATTACHED TO THE SINGLE CHARACTER */

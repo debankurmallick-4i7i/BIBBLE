@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import './BibbleMuse.css'
 
 export type MuseMood =
@@ -6,6 +7,7 @@ export type MuseMood =
   | 'password'
   | 'error'
   | 'success'
+  | 'saved'
   | 'attentive'
   | 'curious'
   | 'thinking'
@@ -19,13 +21,65 @@ export type MuseMood =
 type BibbleMuseProps = {
   mood?: MuseMood
   variant?: 'auth' | 'workspace'
+  label?: string
 }
 
+const EYE_TRACK_DISABLED_MOODS = new Set<MuseMood>([
+  'password',
+  'thinking',
+  'sneaking',
+  'caught',
+  'suspicious',
+])
 
-function BibbleMuse({ mood = 'idle', variant = 'auth' }: BibbleMuseProps) {
+function BibbleMuse({ mood = 'idle', variant = 'auth', label }: BibbleMuseProps) {
   const isWorkspace = variant === 'workspace'
+  const sceneRef = useRef<HTMLDivElement>(null)
 
+  useEffect(() => {
+    const scene = sceneRef.current
+    if (!scene) return
 
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reducedMotion || EYE_TRACK_DISABLED_MOODS.has(mood)) {
+      scene.style.setProperty('--eye-x', '0px')
+      scene.style.setProperty('--eye-y', '0px')
+      return
+    }
+
+    let rafId: number | null = null
+    let lastX = 0
+    let lastY = 0
+
+    const updateEyes = () => {
+      rafId = null
+      const rect = scene.getBoundingClientRect()
+      const cx = rect.left + rect.width / 2
+      const cy = rect.top + rect.height / 2
+      const dx = lastX - cx
+      const dy = lastY - cy
+      const maxX = isWorkspace ? 3.5 : 5
+      const maxY = isWorkspace ? 2.5 : 3.5
+      const eyeX = Math.max(-maxX, Math.min(maxX, dx / 90))
+      const eyeY = Math.max(-maxY, Math.min(maxY, dy / 100))
+      scene.style.setProperty('--eye-x', `${eyeX.toFixed(2)}px`)
+      scene.style.setProperty('--eye-y', `${eyeY.toFixed(2)}px`)
+    }
+
+    const handlePointerMove = (event: PointerEvent) => {
+      lastX = event.clientX
+      lastY = event.clientY
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(updateEyes)
+      }
+    }
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true })
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove)
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+    }
+  }, [isWorkspace, mood])
 
   const captions: Record<MuseMood, string> = {
     idle: 'little thoughts become big stories',
@@ -33,6 +87,7 @@ function BibbleMuse({ mood = 'idle', variant = 'auth' }: BibbleMuseProps) {
     password: 'your secrets are safe with me',
     error: 'oops... let’s try again',
     success: 'a new adventure awaits!',
+    saved: 'safely tucked away!',
     attentive: 'hmm... I’m listening',
     curious: 'oh? tell me more',
     thinking: 'give me a little moment...',
@@ -44,9 +99,9 @@ function BibbleMuse({ mood = 'idle', variant = 'auth' }: BibbleMuseProps) {
     suspicious: 'hmm... whose account is this? 🤨',
   }
 
-
   return (
     <div
+      ref={sceneRef}
       className={`bibble-muse-scene mood-${mood} muse-${variant}`}
       aria-hidden="true"
     >
@@ -155,10 +210,15 @@ function BibbleMuse({ mood = 'idle', variant = 'auth' }: BibbleMuseProps) {
       </div>
 
 
-      {!isWorkspace && (
+      {!isWorkspace ? (
         <div className="muse-caption">
           <span className="caption-dot" />
-          <span className="caption-text">{captions[mood]}</span>
+          <span className="caption-text">{label ?? captions[mood]}</span>
+        </div>
+      ) : (
+        <div className="muse-workspace-caption">
+          <span className="caption-dot" />
+          <span className="caption-text">{label ?? captions[mood]}</span>
         </div>
       )}
     </div>

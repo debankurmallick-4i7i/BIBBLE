@@ -3,6 +3,7 @@ import os
 import re
 import sys
 import json
+import time
 import httpx
 from typing import Callable
 
@@ -36,8 +37,18 @@ MODEL_PRIMARY = "gemini-3.5-flash-lite"
 MODEL_BACKUP = "gemini-3.8-flash"
 
 # OpenRouter models
-MODEL_ERNIE = "baidu/ernie-5.5-flash-preview:free"
+MODEL_GLM = "z-ai/glm-5.3:free"
+MODEL_GEMMA_OPENROUTER = "google/gemma-4-31b-it:free"
 MODEL_NEMOTRON = "nvidia/nemotron-3-ultra-550b-a55b:free"
+OPENROUTER_MODELS = {
+    MODEL_GLM,
+    MODEL_GEMMA_OPENROUTER,
+    MODEL_NEMOTRON,
+}
+
+# Re-check Nemotron periodically when it is temporarily unavailable (404/down).
+NEMOTRON_RETRY_COOLDOWN_SECONDS = 600
+_nemotron_unavailable_until = 0.0
 
 # Gemini specialist models
 MODEL_GEMMA = "gemma-4-26b-a4b-it"
@@ -81,18 +92,16 @@ def _contains_keyword(prompt: str, keyword: str) -> bool:
     ) is not None
 
 
+def _is_nemotron_eligible() -> bool:
+    return time.monotonic() >= _nemotron_unavailable_until
+
+
 def choose_models(action: str, prompt: str) -> list[str]:
     """
     Select the best model order based on the creative task.
 
-    Poetry and emotional writing:
-        ERNIE -> Nemotron -> Gemini
-
-    Complex stories and worldbuilding:
-        Nemotron -> ERNIE -> Gemini
-
-    Simple editing:
-        Gemini -> ERNIE -> Nemotron
+    Direct Gemini is primary for reliability while OpenRouter free pools
+    are congested or unavailable.
     """
 
     action_text = (action or "chat").lower()
@@ -113,8 +122,8 @@ def choose_models(action: str, prompt: str) -> list[str]:
     if action_text in lightweight_actions:
         return [
             MODEL_PRIMARY,
-            MODEL_ERNIE,
-            MODEL_NEMOTRON,
+            MODEL_GLM,
+            MODEL_GEMMA_OPENROUTER,
         ]
 
     # Poetry and emotionally expressive writing
@@ -178,24 +187,27 @@ def choose_models(action: str, prompt: str) -> list[str]:
     # Poetry takes priority when explicitly requested.
     if any(_contains_keyword(prompt_text, word) for word in poetry_keywords):
         return [
-            MODEL_ERNIE,
-            MODEL_NEMOTRON,
             MODEL_PRIMARY,
+            MODEL_GLM,
+            MODEL_GEMMA_OPENROUTER,
         ]
 
-    # Complex narrative tasks go to Nemotron first.
+    # Complex narrative tasks: Gemini primary, then Nemotron (when available), GLM, Gemma.
     if any(_contains_keyword(prompt_text, word) for word in story_keywords):
-        return [
-            MODEL_NEMOTRON,
-            MODEL_ERNIE,
+        order = [
             MODEL_PRIMARY,
+            MODEL_GLM,
+            MODEL_GEMMA_OPENROUTER,
         ]
+        if _is_nemotron_eligible():
+            return [MODEL_PRIMARY, MODEL_NEMOTRON, MODEL_GLM, MODEL_GEMMA_OPENROUTER]
+        return order
 
     # General creative requests
     return [
-        MODEL_ERNIE,
-        MODEL_NEMOTRON,
         MODEL_PRIMARY,
+        MODEL_GLM,
+        MODEL_GEMMA_OPENROUTER,
     ]
 
 
@@ -381,16 +393,15 @@ def stream_gemini_response(
         + " -> ".join(models_to_try)
     )
 
+    global _nemotron_unavailable_until
+
     for model_index, model_name in enumerate(models_to_try):
 
         sent_text = False
 
         try:
 
-            if model_name in {
-                MODEL_ERNIE,
-                MODEL_NEMOTRON,
-            }:
+            if model_name in OPENROUTER_MODELS:
                 generator = _stream_openrouter_model(
                     model_name,
                     prompt,
@@ -407,10 +418,13 @@ def stream_gemini_response(
                 sent_text = True
                 yield chunk
 
+            if model_name == MODEL_NEMOTRON:
+                _nemotron_unavailable_until = 0.0
+
             if on_model_used:
                 provider = (
                     "openrouter"
-                    if model_name in {MODEL_ERNIE, MODEL_NEMOTRON}
+                    if model_name in OPENROUTER_MODELS
                     else "google-gemini"
                 )
                 on_model_used(provider, model_name)
@@ -418,6 +432,11 @@ def stream_gemini_response(
             return
 
         except Exception as error:
+
+            if model_name == MODEL_NEMOTRON:
+                _nemotron_unavailable_until = (
+                    time.monotonic() + NEMOTRON_RETRY_COOLDOWN_SECONDS
+                )
 
             log(
                 f"{model_name} failed: {repr(error)}"

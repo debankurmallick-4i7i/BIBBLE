@@ -266,10 +266,12 @@
 .dashboard-hero {
   position: relative;
   min-height: 220px;
-  overflow: hidden;
+  overflow: visible;
   display: flex;
   align-items: center;
-  padding: 30px;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 32px 34px;
   border: 1px solid #ead8df;
   border-radius: 21px;
   background:
@@ -280,6 +282,112 @@
       #f0dced 100%
     );
   box-shadow: 0 5px 15px rgba(72, 31, 49, 0.06);
+}
+
+.hero-companions {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin-right: 12px;
+}
+
+.hero-companions-hint {
+  font-size: 11px;
+  font-weight: 600;
+  color: #857780;
+  letter-spacing: 0.03em;
+}
+
+.dashboard-cmd-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px 0 12px;
+  border: 1px solid var(--dash-border);
+  border-radius: 999px;
+  background: var(--dash-surface);
+  color: var(--dash-muted);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.dashboard-cmd-button:hover {
+  background: #f5e8e3;
+  border-color: #e3c8c0;
+  color: var(--dash-text);
+}
+
+.dashboard-skeleton-list {
+  display: grid;
+  gap: 11px;
+  margin-top: 18px;
+}
+
+.dashboard-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 14px;
+  border: 1px solid #f0e3dd;
+  border-radius: 14px;
+  background: #fffcfa;
+}
+
+.dashboard-skeleton-icon {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: 12px;
+}
+
+.dashboard-skeleton-lines {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dashboard-skeleton-title {
+  width: 58%;
+  height: 14px;
+  border-radius: 8px;
+}
+
+.dashboard-skeleton-meta {
+  width: 34%;
+  height: 11px;
+  border-radius: 8px;
+}
+
+@media (max-width: 900px) {
+  .dashboard-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .hero-companions {
+    align-self: center;
+    margin-right: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .dashboard-cmd-label,
+  .dashboard-cmd-button .bibble-kbd {
+    display: none;
+  }
+
+  .dashboard-cmd-button {
+    width: 38px;
+    padding: 0;
+    justify-content: center;
+  }
 }
 
 .hero-content {

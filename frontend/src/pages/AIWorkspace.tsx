@@ -46,9 +46,14 @@ import {
   deleteConversation,
 } from "../services/api";
 
+import BibbleMuse, { type MuseMood } from "../components/BibbleMuse";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { useToast } from "../components/Toast";
 import "../components/WritingTools.css";
 import { SELECTION_TOOLS, STARTERS } from "../components/writingPrompts";
 import "./AIWorkspace.css";
+
+const WORD_GOALS = [250, 500, 1000, 2000];
 
 interface AIWorkspaceProps {
   onBackToDashboard?: () => void;
@@ -161,8 +166,16 @@ export default function AIWorkspace({
     userName = "Creator",
   userEmail = "",
 }: AIWorkspaceProps) {
+  const { showToast } = useToast();
   const [prompt, setPrompt] = useState(initialPrompt);
   const [requestedAction, setRequestedAction] = useState("chat");
+  const [wordGoal, setWordGoal] = useState(500);
+  const [isTyping, setIsTyping] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const [pendingDeleteConversation, setPendingDeleteConversation] =
+    useState<Conversation | null>(null);
+  const typingTimerRef = useRef<number | null>(null);
+  const savedTimerRef = useRef<number | null>(null);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showTools, setShowTools] = useState(false);
@@ -215,7 +228,37 @@ const [generationStatus, setGenerationStatus] = useState<
   } | null>(null);
 
   // Stop any running reply when leaving the workspace.
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    if (typingTimerRef.current !== null) window.clearTimeout(typingTimerRef.current);
+    if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+  }, []);
+
+  const signalTyping = () => {
+    setIsTyping(true);
+    if (typingTimerRef.current !== null) window.clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = window.setTimeout(() => setIsTyping(false), 1200);
+  };
+
+  const museMood: MuseMood = generationStatus
+    ? "thinking"
+    : justSaved
+      ? "saved"
+      : error
+        ? "error"
+        : isTyping
+          ? mode === "writing"
+            ? "curious"
+            : "attentive"
+          : "idle";
+
+  const wordCount = documentContent.trim()
+    ? documentContent.trim().split(/\s+/).length
+    : 0;
+  const goalProgress = Math.min(1, wordCount / wordGoal);
+  const ringRadius = 8;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - goalProgress);
 
   const savePromiseRef = useRef<Promise<boolean> | null>(null);
   const editVersionRef = useRef(0);
@@ -386,6 +429,10 @@ const [generationStatus, setGenerationStatus] = useState<
           setDocumentContent(updated.content);
           setSaveStatus("saved");
           setError("");
+          setJustSaved(true);
+          showToast("Document saved", "success");
+          if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+          savedTimerRef.current = window.setTimeout(() => setJustSaved(false), 1900);
         }
         return true;
       }
@@ -536,17 +583,16 @@ const [generationStatus, setGenerationStatus] = useState<
     }
   };
 
-  // Delete a conversation only after confirmation.
-  const handleDeleteConversation = async (conversation: Conversation) => {
+  // Open the in-app confirmation dialog before deleting a conversation.
+  const handleDeleteConversation = (conversation: Conversation) => {
     if (isManagingConversation) return;
+    setConversationMenuId(null);
+    setPendingDeleteConversation(conversation);
+  };
 
-    const confirmed = window.confirm(
-      `Delete "${conversation.title}"? This conversation and its messages will be permanently deleted.`
-    );
-    if (!confirmed) {
-      setConversationMenuId(null);
-      return;
-    }
+  const confirmDeleteConversation = async () => {
+    const conversation = pendingDeleteConversation;
+    if (!conversation || isManagingConversation) return;
 
     setIsManagingConversation(true);
     setError("");
@@ -570,10 +616,13 @@ const [generationStatus, setGenerationStatus] = useState<
       setConversationMenuId(null);
       setRenamingConversationId(null);
       setConversationRenameTitle("");
+      setPendingDeleteConversation(null);
+      showToast(`Deleted "${conversation.title}"`, "info");
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Unable to delete this conversation."
       );
+      showToast("Could not delete conversation", "error");
     } finally {
       setIsManagingConversation(false);
     }
@@ -744,6 +793,7 @@ const insertIntoDocument = (text: string) => {
       text +
       documentContent.slice(at)
   );
+  showToast("Inserted into document", "success");
 };
 
 useEffect(() => {
@@ -859,6 +909,7 @@ useEffect(() => {
     setDocumentContent(value);
     setSaveStatus("unsaved");
     setError("");
+    signalTyping();
     if (activeDocumentIdRef.current) {
       draftRef.current = {
         id: activeDocumentIdRef.current,
@@ -1383,7 +1434,7 @@ useEffect(() => {
                 </p>
               </div>
             ) : (
-              <>
+              <div className="writing-studio-inner">
                 <div
                   style={{
                     display: "flex",
@@ -1582,17 +1633,20 @@ useEffect(() => {
                   </span>
                 </div>
 
-                <div className="tool-row" aria-label="Tools for selected text">
-                  {SELECTION_TOOLS.map((tool) => (
-                    <button
-                      type="button"
-                      key={tool.label}
-                      disabled={isSending || selection.start === selection.end}
-                      onClick={() => void handleSelectionTool(tool.instruction)}
-                    >
-                      {tool.label}
-                    </button>
-                  ))}
+                <div className="writing-toolbar" aria-label="Tools for selected text">
+                  <span className="writing-toolbar-label">Selection tools</span>
+                  <div className="tool-row">
+                    {SELECTION_TOOLS.map((tool) => (
+                      <button
+                        type="button"
+                        key={tool.label}
+                        disabled={isSending || selection.start === selection.end}
+                        onClick={() => void handleSelectionTool(tool.instruction)}
+                      >
+                        {tool.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 {preview && preview.documentId === activeDocument?.id && (
                   <div className="selection-preview" aria-live="polite">
@@ -1651,22 +1705,44 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
                     alignItems: "center",
                     justifyContent: "space-between",
                     gap: 10,
+                    flexWrap: "wrap",
                     paddingTop: 12,
                     borderTop: "1px solid #EEDBD3",
-                    color: "#A0929A",
-                    fontSize: 11,
+                    color: "#857780",
+                    fontSize: 12,
                   }}
                 >
-                  <span>
-                    {documentContent.trim()
-                      ? documentContent.trim().split(/\s+/).length
-                      : 0}{" "}
-                    words
-                  </span>
+                  <button
+                    type="button"
+                    className="word-goal-button"
+                    title="Click to change word goal"
+                    aria-label={`${wordCount} of ${wordGoal} words. Click to change word goal.`}
+                    onClick={() =>
+                      setWordGoal((current) => {
+                        const idx = WORD_GOALS.indexOf(current);
+                        return WORD_GOALS[(idx + 1) % WORD_GOALS.length];
+                      })
+                    }
+                  >
+                    <svg className="word-goal-ring" viewBox="0 0 20 20" aria-hidden="true">
+                      <circle className="word-goal-track" cx="10" cy="10" r={ringRadius} />
+                      <circle
+                        className={`word-goal-fill ${goalProgress >= 1 ? "complete" : ""}`}
+                        cx="10"
+                        cy="10"
+                        r={ringRadius}
+                        strokeDasharray={ringCircumference}
+                        strokeDashoffset={ringOffset}
+                      />
+                    </svg>
+                    <span>
+                      {wordCount} / {wordGoal} words
+                    </span>
+                  </button>
 
                   <span>Changes save automatically</span>
                 </div>
-              </>
+              </div>
             )}
           </section>
         ) : (
@@ -1713,12 +1789,11 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
 
 <div className="workspace-message-list">
   {isLoadingMessages ? (
-    <div className="workspace-empty-state">
-      <div className="workspace-empty-icon">
-        <Sparkles size={27} />
-      </div>
-      <h2>Opening your conversation...</h2>
-      <p>Retrieving your saved messages.</p>
+    <div className="workspace-msg-skeleton" aria-label="Loading conversation">
+      <div className="bibble-skeleton workspace-msg-skeleton-bubble user" />
+      <div className="bibble-skeleton workspace-msg-skeleton-bubble assistant-tall" />
+      <div className="bibble-skeleton workspace-msg-skeleton-bubble user" />
+      <div className="bibble-skeleton workspace-msg-skeleton-bubble" />
     </div>
   ) : messages.length === 0 && !streamingText && !generationStatus ? (
     <div className="workspace-empty-state">
@@ -1781,7 +1856,11 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
                   onClick={() =>
                     navigator.clipboard
                       .writeText(message.content)
-                      .catch(() => setError("Could not copy."))
+                      .then(() => showToast("Copied to clipboard", "success"))
+                      .catch(() => {
+                        setError("Could not copy.");
+                        showToast("Could not copy text", "error");
+                      })
                   }
                 >
                   Copy
@@ -1910,7 +1989,10 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
               <div className="workspace-composer">
                 <textarea
                   value={prompt}
-                  onChange={(event) => setPrompt(event.target.value)}
+                  onChange={(event) => {
+                    setPrompt(event.target.value);
+                    signalTyping();
+                  }}
                   placeholder={
                     project
                       ? `Continue working on ${project.title}...`
@@ -2067,6 +2149,10 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
           </div>
         )}
 
+        <div className="workspace-mascot-card">
+          <BibbleMuse variant="workspace" mood={museMood} />
+        </div>
+
         <div className="workspace-panel-divider" />
 
         <div className="workspace-panel-tip">
@@ -2080,6 +2166,22 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
           </p>
         </div>
       </aside>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteConversation)}
+        title="Delete conversation?"
+        description={
+          pendingDeleteConversation
+            ? `Delete "${pendingDeleteConversation.title}"? This conversation and its messages will be permanently deleted.`
+            : ""
+        }
+        confirmLabel="Delete"
+        busy={isManagingConversation}
+        onConfirm={() => void confirmDeleteConversation()}
+        onCancel={() => {
+          if (!isManagingConversation) setPendingDeleteConversation(null);
+        }}
+      />
 
     </div>
   );

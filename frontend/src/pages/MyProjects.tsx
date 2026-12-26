@@ -24,6 +24,8 @@ import {
 } from "../services/api";
 
 import type { Project } from "../services/api";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { useToast } from "../components/Toast";
 
 import "./MyProjects.css";
 
@@ -84,7 +86,10 @@ export default function MyProjects({
   const [editStatus, setEditStatus] = useState("active");
   const [savingEdit, setSavingEdit] = useState(false);
 
+  const { showToast } = useToast();
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingDeleteProject, setPendingDeleteProject] =
+    useState<Project | null>(null);
 
   async function loadProjects() {
     try {
@@ -159,6 +164,7 @@ export default function MyProjects({
       setTitle("");
       setType("story");
       setShowCreateForm(false);
+      showToast(`Created "${trimmedTitle}"`, "success");
 
       await loadProjects();
     } catch (err) {
@@ -217,6 +223,7 @@ export default function MyProjects({
       );
 
       setEditingProject(null);
+      showToast("Project updated", "success");
     } catch (err) {
       setError(
         err instanceof Error
@@ -228,34 +235,40 @@ export default function MyProjects({
     }
   }
 
-  async function handleDeleteProject(projectId: string) {
-    const confirmed = window.confirm(
-      "Are you sure you want to delete this project?"
-    );
+  function requestDeleteProject(project: Project) {
+    if (deletingId) return;
+    setPendingDeleteProject(project);
+  }
 
-    if (!confirmed) return;
+  async function confirmDeleteProject() {
+    const target = pendingDeleteProject;
+    if (!target) return;
 
     try {
-      setDeletingId(projectId);
+      setDeletingId(target.id);
       setError("");
 
-      await deleteProject(projectId);
+      await deleteProject(target.id);
 
       setProjects((currentProjects) =>
         currentProjects.filter(
-          (project) => project.id !== projectId
+          (project) => project.id !== target.id
         )
       );
 
-      if (editingProject?.id === projectId) {
+      if (editingProject?.id === target.id) {
         setEditingProject(null);
       }
+
+      setPendingDeleteProject(null);
+      showToast(`Deleted "${target.title}"`, "info");
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
           : "Could not delete your project."
       );
+      showToast("Could not delete project", "error");
     } finally {
       setDeletingId(null);
     }
@@ -550,9 +563,19 @@ export default function MyProjects({
           </div>
 
           {loading ? (
-            <div className="projects-loading">
-              <div className="projects-spinner" />
-              <p>Gathering your creative projects...</p>
+            <div className="projects-grid" aria-label="Loading projects">
+              {[0, 1, 2].map((item) => (
+                <div
+                  key={item}
+                  className="project-card"
+                  style={{ minHeight: 168, gap: 14, display: "flex", flexDirection: "column" }}
+                >
+                  <div className="bibble-skeleton" style={{ width: 42, height: 42, borderRadius: 12 }} />
+                  <div className="bibble-skeleton" style={{ width: "68%", height: 18 }} />
+                  <div className="bibble-skeleton" style={{ width: "36%", height: 12 }} />
+                  <div className="bibble-skeleton" style={{ width: "100%", height: 12, marginTop: "auto" }} />
+                </div>
+              ))}
             </div>
           ) : projects.length === 0 ? (
             <div className="projects-empty-state">
@@ -589,7 +612,7 @@ export default function MyProjects({
                 return (
                   <article
                     className={`project-card ${
-                      onOpenProject ? "project-card-clickable" : ""
+                      onOpenProject ? "project-card-clickable bibble-card-lift" : ""
                     }`}
                     key={project.id}
                     onClick={() => openProject(project)}
@@ -628,7 +651,7 @@ export default function MyProjects({
                           className="project-delete-button"
                           onClick={(event) => {
                             event.stopPropagation();
-                            void handleDeleteProject(project.id);
+                            requestDeleteProject(project);
                           }}
                           disabled={deletingId === project.id}
                           aria-label={`Delete ${project.title}`}
@@ -664,6 +687,22 @@ export default function MyProjects({
           )}
         </section>
       </main>
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteProject)}
+        title="Delete project?"
+        description={
+          pendingDeleteProject
+            ? `Delete "${pendingDeleteProject.title}"? This cannot be undone.`
+            : ""
+        }
+        confirmLabel="Delete"
+        busy={Boolean(deletingId)}
+        onConfirm={() => void confirmDeleteProject()}
+        onCancel={() => {
+          if (!deletingId) setPendingDeleteProject(null);
+        }}
+      />
     </div>
   );
 }
