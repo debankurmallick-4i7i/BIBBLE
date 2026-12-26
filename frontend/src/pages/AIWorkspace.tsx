@@ -17,7 +17,6 @@ import {
   PenLine,
   Plus,
   Search,
-  Settings,
   Sparkles,
   WandSparkles,
   X,
@@ -193,6 +192,28 @@ export default function AIWorkspace({
   const [isManagingConversation, setIsManagingConversation] = useState(false);
 
   const [messages, setMessages] = useState<SavedChatMessage[]>([]);
+  const [replacingId, setReplacingId] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [chatQuery, setChatQuery] = useState("");
+  const [toolsCollapsed, setToolsCollapsed] = useState(false);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  // Wait for the mobile menu to slide in before focusing the search box.
+  useEffect(() => {
+    if (!searchOpen) return;
+    const timer = window.setTimeout(() => searchRef.current?.focus(), 280);
+    return () => window.clearTimeout(timer);
+  }, [searchOpen]);
+
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setChatQuery("");
+  };
+
+  const shownConversations = conversations.filter((item) =>
+    item.title.toLowerCase().includes(chatQuery.trim().toLowerCase())
+  );
+  const shownMessages = messages.filter((item) => item.id !== replacingId);
 
   const [streamingText, setStreamingText] = useState("");
 const [generationStatus, setGenerationStatus] = useState<
@@ -549,6 +570,7 @@ const [generationStatus, setGenerationStatus] = useState<
   ) => {
     if (isSending) return;
 
+    closeSearch();
     setMode("chat");
     followRef.current = true;
     setShowJump(false);
@@ -675,11 +697,16 @@ const [generationStatus, setGenerationStatus] = useState<
 const handleSend = useCallback(async (
   promptOverride?: string,
   automatic = false,
-  onText?: (chunk: string) => void
+  onText?: (chunk: string) => void,
+  replace?: SavedChatMessage
 ): Promise<boolean> => {
   const trimmedPrompt = (promptOverride ?? prompt).trim();
   if (!automatic) autoSendStartedRef.current = true;
-  const actionToSend = requestedAction;
+  const actionToSend = replace
+    ? typeof replace.metadata?.action === "string"
+      ? replace.metadata.action
+      : "chat"
+    : requestedAction;
 
   if (!trimmedPrompt || isSending || isLoadingMessages) return false;
 
@@ -693,10 +720,11 @@ const handleSend = useCallback(async (
   setStreamingText("");
   setGenerationStatus(null);
 
-  let assistantMessageStarted = false;
+  let partialText = "";
+  let conversation = activeConversation;
+  setReplacingId(replace?.id ?? null);
 
   try {
-    let conversation = activeConversation;
 
     if (!conversation) {
       conversation = await createConversation({
@@ -716,8 +744,9 @@ const handleSend = useCallback(async (
 
     const lastMessage = messages[messages.length - 1];
     const alreadySaved =
-      lastMessage?.role === "user" &&
-      lastMessage.content.trim() === trimmedPrompt;
+      Boolean(replace) ||
+      (lastMessage?.role === "user" &&
+        lastMessage.content.trim() === trimmedPrompt);
 
     if (!alreadySaved) {
       const savedMessage = await sendMessage(conversation.id, {
@@ -740,20 +769,44 @@ const handleSend = useCallback(async (
       trimmedPrompt,
       actionToSend,
       (chunk) => {
-        assistantMessageStarted = true;
+        partialText += chunk;
         setGenerationStatus("creating");
         setStreamingText((current) => current + chunk);
         onText?.(chunk);
       },
-      controller.signal
+      controller.signal,
+      replace?.id
     );
 
-    setMessages((current) => [...current, completedMessage]);
+    setMessages((current) => [
+      ...current.filter((item) => item.id !== replace?.id),
+      completedMessage,
+    ]);
     setStreamingText("");
-    setRequestedAction("chat");
+    if (!replace) setRequestedAction("chat");
     return true;
   } catch (err) {
-    if (controller.signal.aborted) return false;
+    if (controller.signal.aborted) {
+      // Keep what was written before Stop. A stopped regeneration keeps the old reply.
+      if (conversation && partialText.trim()) {
+        try {
+          const saved = await getMessages(conversation.id);
+          if (!replace && saved[saved.length - 1]?.role === "user") {
+            saved.push(
+              await sendMessage(conversation.id, {
+                role: "assistant",
+                content: partialText,
+                metadata: { action: actionToSend, stopped: true },
+              })
+            );
+          }
+          setMessages(saved);
+        } catch {
+          setError("The stopped reply could not be saved.");
+        }
+      }
+      return false;
+    }
 
     setError(
       err instanceof Error
@@ -761,13 +814,14 @@ const handleSend = useCallback(async (
         : "Unable to generate an AI response."
     );
 
-    if (assistantMessageStarted) {
+    if (partialText) {
       setError(
         "The response was interrupted. Please check your conversation before retrying."
       );
     }
     return false;
   } finally {
+    setReplacingId(null);
     setStreamingText("");
     setGenerationStatus(null);
     setIsSending(false);
@@ -1009,7 +1063,10 @@ useEffect(() => {
       {mobileMenuOpen && (
         <div
           className="workspace-mobile-overlay"
-          onClick={() => setMobileMenuOpen(false)}
+          onClick={() => {
+            setMobileMenuOpen(false);
+            closeSearch();
+          }}
         />
       )}
 
@@ -1027,7 +1084,10 @@ useEffect(() => {
 
           <button
             className="workspace-close-menu"
-            onClick={() => setMobileMenuOpen(false)}
+            onClick={() => {
+              setMobileMenuOpen(false);
+              closeSearch();
+            }}
             aria-label="Close menu"
           >
             <X size={19} />
@@ -1150,6 +1210,21 @@ useEffect(() => {
           <MoreHorizontal size={17} />
         </div>
 
+        {searchOpen && (
+          <input
+            ref={searchRef}
+            className="workspace-chat-search"
+            type="search"
+            value={chatQuery}
+            onChange={(event) => setChatQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") closeSearch();
+            }}
+            placeholder="Search chat titles"
+            aria-label="Search chat titles"
+          />
+        )}
+
         <div className="workspace-recent-list">
           {isLoadingConversations ? (
             <div className="workspace-no-chats">
@@ -1161,8 +1236,13 @@ useEffect(() => {
               <MessageCircle size={17} />
               <span>No conversations yet</span>
             </div>
+          ) : shownConversations.length === 0 ? (
+            <div className="workspace-no-chats">
+              <Search size={17} />
+              <span>No matching chats</span>
+            </div>
           ) : (
-            conversations.map((conversation) => (
+            shownConversations.map((conversation) => (
               <div
                 key={conversation.id}
                 style={{
@@ -1367,11 +1447,6 @@ useEffect(() => {
         </div>
 
         <div className="workspace-sidebar-bottom">
-          <button>
-            <Settings size={18} />
-            <span>Settings</span>
-          </button>
-
           <div className="workspace-profile">
  <div className="workspace-avatar">
   {userName.trim().charAt(0).toUpperCase()}
@@ -1411,7 +1486,20 @@ useEffect(() => {
           </div>
 
           <div className="workspace-topbar-actions">
-            <button aria-label="Search">
+            <button
+              type="button"
+              aria-label="Search chats"
+              title="Search chats"
+              aria-expanded={searchOpen}
+              onClick={() => {
+                if (searchOpen) {
+                  closeSearch();
+                  return;
+                }
+                setSearchOpen(true);
+                setMobileMenuOpen(true);
+              }}
+            >
               <Search size={19} />
             </button>
 
@@ -1842,7 +1930,7 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
       <div className="bibble-skeleton workspace-msg-skeleton-bubble user" />
       <div className="bibble-skeleton workspace-msg-skeleton-bubble" />
     </div>
-  ) : messages.length === 0 && !streamingText && !generationStatus ? (
+  ) : shownMessages.length === 0 && !streamingText && !generationStatus ? (
     <div className="workspace-empty-state">
       <div className="workspace-empty-icon">
         <Sparkles size={27} />
@@ -1869,7 +1957,7 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
     </div>
   ) : (
     <>
-      {messages.map((message) => (
+      {shownMessages.map((message) => (
         <div
           className={`workspace-message workspace-message-${message.role}`}
           key={message.id}
@@ -1895,6 +1983,9 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
               <ReactMarkdown>{message.content}</ReactMarkdown>
             ) : (
               <p>{message.content}</p>
+            )}
+            {message.metadata?.stopped === true && (
+              <span className="workspace-stopped-note">Stopped</span>
             )}
             {message.role === "assistant" && (
               <div className="tool-row">
@@ -1928,7 +2019,14 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
                       const last = [...messages]
                         .reverse()
                         .find((m) => m.role === "user");
-                      if (last) void handleSend(last.content);
+                      if (last) {
+                        void handleSend(
+                          last.content,
+                          false,
+                          undefined,
+                          message
+                        );
+                      }
                     }}
                   >
                     Regenerate
@@ -2121,14 +2219,19 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
           <h3>Creative tools</h3>
 
           <button
-            onClick={() => setShowTools((current) => !current)}
+            type="button"
+            onClick={() => setToolsCollapsed((current) => !current)}
             aria-label="Toggle creative tools"
+            aria-expanded={!toolsCollapsed}
           >
-            <ChevronDown size={18} />
+            <ChevronDown
+              size={18}
+              style={{ rotate: toolsCollapsed ? "-90deg" : "0deg" }}
+            />
           </button>
         </div>
 
-        <div className="workspace-tool-list">
+        <div className="workspace-tool-list" hidden={toolsCollapsed}>
           {tools.map((tool) => {
             const Icon = tool.icon;
 

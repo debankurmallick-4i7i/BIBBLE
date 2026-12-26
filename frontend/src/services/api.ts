@@ -601,13 +601,18 @@ export async function generateAIResponse(
   prompt: string,
   action: string = "chat",
   onDelta: (text: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  replaceMessageId?: string
 ): Promise<ChatMessage> {
   const response = await authenticatedFetch(
     `/api/conversations/${conversationId}/generate`,
     {
       method: "POST",
-      body: JSON.stringify({ prompt, action }),
+      body: JSON.stringify({
+        prompt,
+        action,
+        replace_message_id: replaceMessageId,
+      }),
       signal,
     }
   );

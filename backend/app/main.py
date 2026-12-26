@@ -216,6 +216,8 @@ class MessageCreateRequest(BaseModel):
 class GenerateResponseRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=12000)
     action: str = "chat"
+    # Set by "Regenerate": the assistant reply that the new one replaces.
+    replace_message_id: str | None = None
 
 
 # ==========================================
@@ -1312,7 +1314,7 @@ def generate_conversation_response(
         # Retrieve recent conversation history.
         history_response = (
             user_supabase.table("messages")
-            .select("role, content, created_at")
+            .select("id, role, content, created_at")
             .eq("conversation_id", conversation_id)
             .eq("user_id", user_id)
             .order("created_at", desc=True)
@@ -1321,6 +1323,12 @@ def generate_conversation_response(
         )
 
         history = list(reversed(history_response.data or []))
+
+        if request.replace_message_id:
+            history = [
+                message for message in history
+                if message.get("id") != request.replace_message_id
+            ]
 
         # Avoid adding the latest user message twice.
         if history and (
@@ -1405,6 +1413,21 @@ Respond naturally and helpfully.
 
             if not save_response.data:
                 raise RuntimeError("Could not save the AI response.")
+
+            # The new reply is saved, so the one it replaces can go.
+            if request.replace_message_id:
+                try:
+                    admin_supabase.table("messages").delete().eq(
+                        "id", request.replace_message_id
+                    ).eq(
+                        "conversation_id", conversation_id
+                    ).eq(
+                        "user_id", user_id
+                    ).eq(
+                        "role", "assistant"
+                    ).execute()
+                except Exception as error:
+                    print("Old reply removal failed:", repr(error))
 
             # Update conversation activity using the authenticated client.
             user_supabase.table("conversations").update({
