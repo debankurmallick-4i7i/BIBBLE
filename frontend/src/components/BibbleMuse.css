@@ -1278,34 +1278,42 @@
 
 /* Workspace mascot caption */
 .muse-workspace {
+  position: relative;
+  width: 100%;
   max-width: 100%;
   height: auto;
+  min-height: 158px;
+  padding-top: 128px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  overflow: visible;
+  overflow: hidden;
 }
 
 .muse-workspace .muse-desk {
-  position: relative;
-  height: 128px;
-  width: 100%;
+  position: absolute;
+  top: 6px;
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  width: 235px;
+  height: 270px;
+  margin-left: -117.5px;
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  transform: scale(0.42);
+  transform-origin: center top;
   overflow: visible;
 }
 
 .muse-workspace .muse-character {
   flex-shrink: 0;
-  scale: 0.44;
-  transform: none;
-  transform-origin: center bottom;
-  margin-top: 0;
-  margin-bottom: -2px;
+  margin: 0;
+  transform-origin: 50% 90%;
 }
 
 .muse-workspace-caption {
