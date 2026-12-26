@@ -1,9 +1,11 @@
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Square,
   BookOpen,
   ChevronDown,
   FileText,
@@ -226,6 +228,41 @@ const [generationStatus, setGenerationStatus] = useState<
     result: string;
     done: boolean;
   } | null>(null);
+
+  // Keep the newest message in view unless the reader has scrolled up.
+  const messageListRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const followRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+
+  const scrollToLatest = () => {
+    followRef.current = true;
+    setShowJump(false);
+    const list = messageListRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  };
+
+  const handleMessageScroll = () => {
+    const list = messageListRef.current;
+    if (!list) return;
+    const atBottom =
+      list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+    followRef.current = atBottom;
+    setShowJump(!atBottom);
+  };
+
+  useLayoutEffect(() => {
+    const list = messageListRef.current;
+    if (list && followRef.current) list.scrollTop = list.scrollHeight;
+  }, [messages, streamingText, generationStatus, isLoadingMessages, mode]);
+
+  // Grow the message box with its text (CSS caps the height).
+  useLayoutEffect(() => {
+    const box = composerRef.current;
+    if (!box) return;
+    box.style.height = "auto";
+    box.style.height = `${box.scrollHeight}px`;
+  }, [prompt, mode]);
 
   // Stop any running reply when leaving the workspace.
   useEffect(() => () => {
@@ -513,6 +550,8 @@ const [generationStatus, setGenerationStatus] = useState<
     if (isSending) return;
 
     setMode("chat");
+    followRef.current = true;
+    setShowJump(false);
     setActiveConversation(conversation);
     setMessages([]);
     setPrompt("");
@@ -539,6 +578,8 @@ const [generationStatus, setGenerationStatus] = useState<
     if (isSending) return;
 
     setMode("chat");
+    setShowJump(false);
+    followRef.current = true;
     setActiveConversation(null);
     setMessages([]);
     setPrompt("");
@@ -644,6 +685,8 @@ const handleSend = useCallback(async (
 
   const controller = new AbortController();
   abortRef.current = controller;
+  followRef.current = true;
+  setShowJump(false);
 
   setIsSending(true);
   setError("");
@@ -1787,7 +1830,11 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
 
             
 
-<div className="workspace-message-list">
+<div
+  className="workspace-message-list"
+  ref={messageListRef}
+  onScroll={handleMessageScroll}
+>
   {isLoadingMessages ? (
     <div className="workspace-msg-skeleton" aria-label="Loading conversation">
       <div className="bibble-skeleton workspace-msg-skeleton-bubble user" />
@@ -1970,6 +2017,17 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
             </div>
 
             <div className="workspace-composer-area">
+              {showJump && (
+                <button
+                  type="button"
+                  className="workspace-jump-latest"
+                  onClick={scrollToLatest}
+                >
+                  <ArrowDown size={14} />
+                  Latest
+                </button>
+              )}
+
               {error && (
                 <div
                   role="alert"
@@ -1988,6 +2046,8 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
 
               <div className="workspace-composer">
                 <textarea
+                  ref={composerRef}
+                  aria-label="Message Bibble"
                   value={prompt}
                   onChange={(event) => {
                     setPrompt(event.target.value);
@@ -1998,12 +2058,16 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
                       ? `Continue working on ${project.title}...`
                       : "Tell Bibble what's on your mind..."
                   }
-                  rows={2}
+                  rows={1}
                   disabled={
                     isSending || isLoadingMessages || isLoadingConversations
                   }
                   onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.shiftKey) {
+                    if (
+                      event.key === "Enter" &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing
+                    ) {
                       event.preventDefault();
                       handleSend();
                     }
@@ -2015,8 +2079,8 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
                     <Sparkles size={14} />
                     <span>
                       {isSending
-                        ? "Bibble is replying. Press × to stop."
-                        : "Let your imagination lead"}
+                        ? "Bibble is replying. Press stop to cancel."
+                        : "Enter to send · Shift + Enter for a new line"}
                     </span>
                   </div>
 
@@ -2035,7 +2099,11 @@ Start writing here. Don't worry about making it perfect. Let the ideas flow."
                     }
                     aria-label={isSending ? "Stop reply" : "Send message"}
                   >
-                    {isSending ? <X size={19} /> : <ArrowUp size={19} />}
+                    {isSending ? (
+                      <Square size={14} fill="currentColor" />
+                    ) : (
+                      <ArrowUp size={19} />
+                    )}
                   </button>
                 </div>
               </div>

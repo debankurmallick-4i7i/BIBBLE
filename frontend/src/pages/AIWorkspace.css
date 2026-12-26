@@ -1150,3 +1150,177 @@
     animation: none;
   }
 }
+
+/* =========================================
+   CHAT WINDOW REFINEMENTS
+========================================= */
+
+/* One screen tall: each column scrolls on its own. */
+.workspace-page {
+  height: 100dvh;
+  min-height: 560px;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.workspace-page .workspace-sidebar,
+.workspace-right-panel {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #eadbd5 transparent;
+}
+
+.workspace-page .workspace-sidebar > *,
+.workspace-right-panel > * {
+  flex-shrink: 0;
+}
+
+.workspace-main {
+  height: 100%;
+  min-height: 0;
+}
+
+/* Saved chats and documents */
+button.workspace-no-chats {
+  width: 100%;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+}
+
+button.workspace-no-chats:hover:not(:disabled):not(.workspace-nav-active) {
+  color: #40333e;
+  background: rgba(255, 252, 250, 0.7);
+}
+
+button.workspace-no-chats.workspace-nav-active {
+  color: #ad3e60;
+  background: #f3d6d5;
+  font-weight: 600;
+}
+
+button.workspace-no-chats svg {
+  flex-shrink: 0;
+}
+
+button.workspace-no-chats span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Compact header leaves more room for messages */
+.workspace-conversation {
+  padding-top: 18px;
+}
+
+.workspace-conversation-heading {
+  padding-bottom: 14px;
+}
+
+.workspace-message-list {
+  padding: 24px 4px;
+  overscroll-behavior: contain;
+}
+
+/* Readable, consistent message text in English and Bengali */
+.workspace-message-content {
+  min-width: 0;
+}
+
+.workspace-message-content p,
+.workspace-message-assistant .workspace-message-content p,
+.workspace-message-assistant .workspace-message-content p:not(:first-child),
+.workspace-assistant-markdown ul,
+.workspace-assistant-markdown ol {
+  font-family: "Inter", "Noto Serif Bengali", sans-serif;
+  font-size: 15px;
+  line-height: 1.75;
+}
+
+.workspace-message-user .workspace-message-content {
+  border-color: #efd5d5;
+  background: #f9e8e6;
+  overflow-wrap: anywhere;
+}
+
+/* Composer */
+.workspace-composer {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.workspace-composer:focus-within {
+  border-color: #cf8096;
+  box-shadow: 0 0 0 3px rgba(189, 76, 108, 0.14);
+}
+
+.workspace-composer textarea {
+  min-height: 28px;
+  max-height: 200px;
+  overflow-y: auto;
+  resize: none;
+  font-family: "Inter", "Noto Serif Bengali", sans-serif;
+  font-size: 15px;
+}
+
+.workspace-composer-area {
+  position: relative;
+}
+
+.workspace-jump-latest {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border: 1px solid #eedbd3;
+  border-radius: 30px;
+  color: #9b4965;
+  background: #fffcfa;
+  box-shadow: 0 4px 15px rgba(64, 51, 62, 0.12);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (max-width: 700px) {
+  .workspace-page {
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  .workspace-main {
+    height: 100dvh;
+    min-height: 480px;
+  }
+
+  .workspace-page .workspace-sidebar {
+    min-height: 0;
+  }
+
+  .workspace-conversation {
+    padding-top: 12px;
+  }
+
+  /* 16px stops iOS from zooming in when the box is focused */
+  .workspace-composer textarea {
+    min-height: 28px;
+    max-height: 140px;
+    font-size: 16px;
+  }
+
+  .workspace-message-content p,
+  .workspace-message-assistant .workspace-message-content p {
+    font-size: 14.5px;
+  }
+
+  .workspace-composer-hint span {
+    font-size: 10px;
+  }
+}
